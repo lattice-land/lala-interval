@@ -269,16 +269,16 @@ private:
     using battery::mul_up;
     // Mixed case: 0 is contained in b, but not on the endpoints.
     if (b.l < VT{0.0} && b.u > VT{0.0}) { return *this; }
-    // Bounded case, b.l != 0 /\ b.u != 0 (avoiding the case 0/0).
-    if (b.l != VT{0.0} && b.u != VT{0.0} && !a.l.is_top() && !a.u.is_top() && !b.l.is_top() && !b.u.is_top()) {
+    // Normalizing zeroes in `b` allows to divide by 0.0 and obtain the correct infinity.
+    b.normalize_zeroes();
+    // Bounded case
+    if (!a.l.is_top() && !a.u.is_top() && !b.l.is_top() && !b.u.is_top()) {
       l.meet(min(min(div_down<VT>(a.l, b.l), div_down<VT>(a.l, b.u)), min(div_down<VT>(a.u, b.l), div_down<VT>(a.u, b.u))));
       u.meet(max(max(div_up<VT>(a.l, b.l), div_up<VT>(a.l, b.u)), max(div_up<VT>(a.u, b.l), div_up<VT>(a.u, b.u))));
     }
     // Unbounded case (either a.l, a.u, b.l or b.u is top).
     // Note this also covers the bounded case. We keep the first case to reduce thread divergence.
     else {
-      // Normalizing zeroes in `b` allows to divide by 0.0 and obtain the correct infinity.
-      b.normalize_zeroes();
       // 0: positive+ (l > 0), 1: positive0 (l = 0 /\ u > 0), 2: mixed (l < 0 < u), 3: negative0 (l < 0 /\ u = 0), 4: negative- (u < 0).
       // int class_a = (a.l > 0 ? 0 : (a.l == 0 ? 1 : (a.l < 0 && a.u > 0 ? 2 : (a.u == 0 ? 3 : 4))));
       // 0: positive (l >= 0 /\ u > 0), 2: negative (l < 0 /\ u <= 0)
@@ -379,6 +379,8 @@ public:
   // Let x = (a = b), we update x according to a and b.
   CUDA INLINE constexpr this_type& req(basic_type a, basic_type b) {
     if (a.is_bot() || b.is_bot()) return meet_bot();
+    l.meet(VT{0.0});
+    u.meet(VT{1.0});
     if (!contains(VT{0.0}) || (a.l == b.u && a.u == b.l)) {
       l.meet(VT{1.0});
       u.meet(VT{1.0});
@@ -403,6 +405,8 @@ public:
   // Let x = (a <= b), we update x according to a and b.
   CUDA INLINE constexpr this_type& rleq(basic_type a, basic_type b) {
     if (a.is_bot() || b.is_bot()) return meet_bot();
+    l.meet(VT{0.0});
+    u.meet(VT{1.0});
     if (!contains(VT{0.0}) || a.u <= b.l) {
       l.meet(VT{1.0});
       u.meet(VT{1.0});
