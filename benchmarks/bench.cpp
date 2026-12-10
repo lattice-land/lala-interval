@@ -363,12 +363,10 @@ void benchmark(const char* itv_name, bool csv) {
 
   constexpr bool boundr = false;
   std::vector<std::tuple<Sig, PropKind>> prop_kinds = {
-    // {ADD, P},
-    // {SUB, P},
-    // {MUL, FP},
-    // {MUL, FDP},
-    // {MULDIV, FP},
-    // {MUL, FP},
+    {ADD, P},
+    {SUB, P},
+    {MULDIV, FP},
+    {MUL, FP},
     // {TDIV, FP},
     // {FDIV, FP},
     // {CDIV, FP},
@@ -406,7 +404,7 @@ void benchmark(const char* itv_name, bool csv) {
       int xub = static_cast<int>(x.ub());
       int yub = static_cast<int>(y.ub());
 
-      // #pragma omp parallel for collapse(4) schedule(dynamic)
+      #pragma omp parallel for collapse(4) schedule(dynamic)
       for(int xl = x.lb(); xl <= xub; ++xl) {
       for(int xu = x.lb(); xu <= xub; ++xu) {
       for(int yl = y.lb(); yl <= yub; ++yl) {

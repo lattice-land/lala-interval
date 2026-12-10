@@ -186,9 +186,10 @@ public:
   }
 
   CUDA INLINE constexpr this_type& neg() {
+    if(is_bot()) { return *this; }
     auto tmp = l;
     l = Arith::clamp_lb(Arith::neg(u));
-    u = Arith::neg(u);
+    u = Arith::neg(tmp);
     return *this;
   }
 
