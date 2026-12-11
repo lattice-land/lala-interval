@@ -33,11 +33,14 @@ struct InfinityArithmetic
   #define INF battery::limits<VT>::inf()
   #define NINF battery::limits<VT>::neg_inf()
 
-  // Smallest finite element representable (`NINF` is reserved for negative infinity).
-  CUDA INLINE static constexpr VT smallest() { return NINF + VT{1}; }
-
   // Largest finite element representable (`INF` is reserved for positive infinity).
   CUDA INLINE static constexpr VT largest() { return INF - VT{1}; }
+
+  // Smallest finite element representable (`NINF` is reserved for negative infinity).
+  // Note that it is symmetric with `largest()`, hence `NINF + 1` is always normalized to `NINF` in the operations below (with `saturate`).
+  CUDA INLINE static constexpr VT smallest() { return -largest(); }
+
+  CUDA INLINE static constexpr VT saturate(VT r) { return r == smallest() - 1 ? NINF : r; }
 
   // Lower bound computed from non-empty inputs: INF can only come from an overflow, so it is converted to largest().
   // E.g., with `int`, [2^30, 2^30] + [2^30, 2^30] = [2^31, 2^31] saturates to [INF, INF], which is the empty interval.
@@ -53,7 +56,7 @@ struct InfinityArithmetic
   }
 
   // There are three cases depending on the nature of `a`:
-  // * Bounded: `-a`, saturating to `INF` when `a == smallest()`.
+  // * Bounded: `-a`.
   // * Infinity: `INF` if `a == NINF`, `NINF` if `a == INF`.
   CUDA INLINE static constexpr VT neg(VT a) {
     return a == INF || a == NINF ? negate_inf(a) : static_cast<VT>(-a);
@@ -66,7 +69,7 @@ struct InfinityArithmetic
 
   // Same semantics as `add(a, VT{-1})` but faster.
   CUDA INLINE static constexpr VT dec(VT a) {
-    return (a == INF || a == NINF) ? a : a + VT{-1};
+    return (a == INF || a == NINF) ? a : saturate(a - VT{1});
   }
 
   // Saturating addition with infinity-aware semantics.
@@ -76,7 +79,7 @@ struct InfinityArithmetic
   // Note: this operator is not commutative for opposite infinite values (however, this can only happen in the addition propagator if an input interval is empty).
   CUDA INLINE static constexpr VT add(VT a, VT b) {
     if(a != INF && a != NINF && b != INF && b != NINF) {
-      return battery::saturating_add(a, b);
+      return saturate(battery::saturating_add(a, b));
     }
     return (a == INF || a == NINF) ? a : b;
   }
@@ -87,7 +90,7 @@ struct InfinityArithmetic
   // * Infinity: `a` if `a == INF || a == NINF`, `-b` otherwise.
   CUDA INLINE static constexpr VT sub(VT a, VT b) {
     if(a != INF && a != NINF && b != INF && b != NINF) {
-      return battery::saturating_sub(a, b);
+      return saturate(battery::saturating_sub(a, b));
     }
     return (a == INF || a == NINF) ? a : negate_inf(b);
   }
@@ -98,7 +101,7 @@ struct InfinityArithmetic
   // * Infinity: `0` if `a == 0 || b == 0`, `INF` if `a` and `b` are of the same sign, `NINF` otherwise.
   CUDA INLINE static constexpr VT mul(VT a, VT b) {
     if(a != INF && a != NINF && b != INF && b != NINF) {
-      return battery::saturating_mul(a, b);
+      return saturate(battery::saturating_mul(a, b));
     }
     if(a == VT{0} || b == VT{0}) { return VT{0}; }
     return battery::same_sign(a, b) ? INF : NINF;
