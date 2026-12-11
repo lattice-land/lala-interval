@@ -73,11 +73,11 @@ public:
   CUDA INLINE constexpr operator value_type() const { return load(); }
 
   CUDA INLINE constexpr bool is_top() const {
-    return load() == top();
+    return load() == inf();
   }
 
   CUDA INLINE constexpr bool is_bot() const {
-    return load() == bot();
+    return load() == neg_inf();
   }
 
   CUDA INLINE constexpr void join_top() {
