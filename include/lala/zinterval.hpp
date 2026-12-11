@@ -358,8 +358,8 @@ public:
       u.meet(b.u);
     }
     else if(a.u == VT{0} && b.l == b.u) {
-      if(l == b.l) { l.meet(Arith::inc(l)); }
-      if(u == b.u) { u.meet(Arith::dec(u)); }
+      if(l == b.l) { l.meet(Arith::clamp_lb(Arith::inc(l))); }
+      if(u == b.u) { u.meet(Arith::clamp_ub(Arith::dec(u))); }
     }
     return *this;
   }
@@ -393,7 +393,7 @@ public:
       u.meet(b.u);
     }
     else if(a.u == VT{0}) {
-      l.meet(Arith::inc(b.l));
+      l.meet(Arith::clamp_lb(Arith::inc(b.l)));
     }
     return *this;
   }
@@ -410,7 +410,7 @@ public:
       l.meet(b.l);
     }
     else if(a.u == VT{0}) {
-      u.meet(Arith::dec(b.u));
+      u.meet(Arith::clamp_ub(Arith::dec(b.u)));
     }
     return *this;
   }
@@ -921,7 +921,7 @@ namespace ask {
 template<class VT, class Arith>
 CUDA INLINE constexpr bool zadd(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
-    (x.is_singleton() && y.is_singleton() && z.is_singleton() && x.lb() == y.lb() + z.lb());
+    (x.is_singleton() && y.is_singleton() && z.is_singleton() && x.lb() == Arith::add(y.lb(), z.lb()));
 }
 
 template<class VT, class Arith>
@@ -933,7 +933,7 @@ template<class VT, class Arith>
 CUDA INLINE constexpr bool zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.is_singleton() &&
-      ((y.is_singleton() && z.is_singleton() && x.lb() == y.lb() * z.lb()) ||
+      ((y.is_singleton() && z.is_singleton() && x.lb() == Arith::mul(y.lb(), z.lb())) ||
       (x.lb() == VT{0} && (y.is_singleton(0) || z.is_singleton(0)))));
 }
 
