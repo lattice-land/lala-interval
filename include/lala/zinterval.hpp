@@ -643,8 +643,19 @@ CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
 
   // Y: hull of [x.lb*z, (x.ub+1)*z - 1] over the narrowed z.
   y.lb().meet(Arith::clamp_lb(min(Arith::mul(x.lb(), z.lb()), Arith::mul(x.lb(), z.ub()))));
-  y.ub().meet(Arith::clamp_ub(max(Arith::dec(Arith::mul(Arith::inc(x.ub()), z.lb())),
-                                  Arith::dec(Arith::mul(Arith::inc(x.ub()), z.ub())))));
+  // Rewritting `(x.ub+1)*z - 1` to avoid overflow in edge cases.
+  // y.ub <= (x.ub + 1) * z - 1, which is maximal at z.ub if x.ub >= 0 and at z.lb otherwise.
+  // When x.ub >= 0, it is computed as x.ub * z + (z - 1): both terms are non-negative, so an overflow
+  // of an intermediate value means the exact bound is not representable (whereas inc(largest) is +oo).
+  // When x.ub < 0, the form (x.ub + 1) * z - 1 is kept: x.ub * z could underflow to -oo although
+  // x.ub * z + (z - 1) is representable.
+  if(x.ub() >= VT{0}) {
+    y.ub().meet(Arith::clamp_ub(Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub()))));
+  }
+  else {
+    y.ub().meet(Arith::clamp_ub(Arith::dec(Arith::mul(Arith::inc(x.ub()), z.lb()))));
+  }
+
   if(y.is_bot()) { return; }
 
   // X: 4-corner hull of fdiv(y, z).
@@ -759,13 +770,14 @@ CUDA INLINE constexpr void ztdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
   if(x.lb() > VT{0}) {
     y.lb().meet(Arith::clamp_lb(min(Arith::mul(x.lb(), z.lb()), Arith::mul(x.lb(), z.ub()))));
   }
-  else {
-    y.lb().meet(min(Arith::inc(Arith::mul(Arith::dec(x.lb()), z.lb())),
-                    Arith::inc(Arith::mul(Arith::dec(x.lb()), z.ub()))));
+  else { // x.lb <= 0: (x.lb - 1) * z + 1 computed as x.lb * z - (z - 1)
+    y.lb().meet(min(Arith::sub(Arith::mul(x.lb(), z.lb()), Arith::dec(z.lb())),
+                    Arith::sub(Arith::mul(x.lb(), z.ub()), Arith::dec(z.ub()))));
   }
-  if(x.ub() >= VT{0}) {
-    y.ub().meet(max(Arith::dec(Arith::mul(Arith::inc(x.ub()), z.lb())),
-                    Arith::dec(Arith::mul(Arith::inc(x.ub()), z.ub()))));
+
+  if(x.ub() >= VT{0}) { // (x.ub + 1) * z - 1 computed as x.ub * z + (z - 1)
+    y.ub().meet(max(Arith::add(Arith::mul(x.ub(), z.lb()), Arith::dec(z.lb())),
+                    Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub()))));
   }
   else {
     y.ub().meet(Arith::clamp_ub(max(Arith::mul(x.ub(), z.lb()), Arith::mul(x.ub(), z.ub()))));
