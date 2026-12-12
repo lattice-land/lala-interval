@@ -363,10 +363,10 @@ void benchmark(const char* itv_name, bool csv) {
 
   constexpr bool boundr = false;
   std::vector<std::tuple<Sig, PropKind>> prop_kinds = {
-    {ADD, P},
-    {SUB, P},
+    // {ADD, P},
+    // {SUB, P},
     {MULDIV, FP},
-    {MUL, FP},
+    // {MUL, FP},
     // {TDIV, FP},
     // {FDIV, FP},
     // {CDIV, FP},
@@ -382,10 +382,10 @@ void benchmark(const char* itv_name, bool csv) {
     // {CDIV, DP},
     // {TDIV, DP},
     // {EDIV, DP},
-    {MIN, P},
-    {MAX, P},
-    {REQ, P},
-    {RLEQ, P},
+    // {MIN, P},
+    // {MAX, P},
+    // {REQ, P},
+    // {RLEQ, P},
   };
   for(auto [sig, prop_kind] : prop_kinds) {
     std::vector<Statistics> stats_list(omp_get_max_threads());

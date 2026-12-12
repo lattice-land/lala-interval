@@ -188,7 +188,7 @@ public:
   CUDA INLINE constexpr this_type& neg() {
     if(is_bot()) { return *this; }
     auto tmp = l;
-    l = Arith::clamp_lb(Arith::neg(u));
+    l = Arith::neg(u);
     u = Arith::neg(tmp);
     return *this;
   }
@@ -219,7 +219,7 @@ public:
   // Given the current interval [l,u], it computes `meet([l,u], -a)`.
   CUDA INLINE constexpr this_type& neg(basic_type a) {
     if(a.is_bot()) { return meet_bot(); }
-    l.meet(Arith::clamp_lb(Arith::neg(a.u)));
+    l.meet(Arith::neg(a.u));
     u.meet(Arith::neg(a.l));
     return *this;
   }
@@ -275,7 +275,7 @@ public:
     if(a.l > 0 || a.u < 0) { b.neq_zero(); }
     if(b.is_bot()) { return meet_bot(); }
     if(b.l > 0 || b.u < 0) {
-      l.meet(Arith::clamp_lb(min(min(Arith::cdiv(a.l, b.l), Arith::cdiv(a.l, b.u)), min(Arith::cdiv(a.u, b.l), Arith::cdiv(a.u, b.u)))));
+      l.meet(min(min(Arith::cdiv(a.l, b.l), Arith::cdiv(a.l, b.u)), min(Arith::cdiv(a.u, b.l), Arith::cdiv(a.u, b.u))));
       u.meet(max(max(Arith::fdiv(a.l, b.l), Arith::fdiv(a.l, b.u)), max(Arith::fdiv(a.u, b.l), Arith::fdiv(a.u, b.u))));
     }
     else if(a.l > 0 || a.u < 0) {
@@ -629,7 +629,7 @@ CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
 
   // Z: x.lb * z <= y.ub
   if(x.lb() > VT{0}) { z.ub().meet(Arith::fdiv(y.ub(), x.lb())); }
-  else if(x.lb() != VT{0}) { z.lb().meet(Arith::clamp_lb(Arith::cdiv(y.ub(), x.lb()))); }
+  else if(x.lb() != VT{0}) { z.lb().meet(Arith::cdiv(y.ub(), x.lb())); }
   else if(y.ub() < VT{0}) { z.meet_bot(); }
   // Z: (x.ub + 1) * z >= y.lb + 1
   // To avoid intermediate overflow of y.lb() + 1
@@ -637,7 +637,7 @@ CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
   // is rewritten into
   //  Arith::inc(Arith::fdiv(y.lb(), Arith::inc(x.ub())))
   if(x.ub() > VT{-1}) { z.lb().meet(Arith::clamp_lb(Arith::inc(Arith::fdiv(y.lb(), Arith::inc(x.ub()))))); }
-  else if(x.ub() != VT{-1}) { z.ub().meet(Arith::fdiv(Arith::inc(y.lb()), Arith::inc(x.ub()))); }
+  else if(x.ub() != VT{-1}) { z.ub().meet(Arith::dec(Arith::cdiv(y.lb(), Arith::inc(x.ub())))); }
   else if(y.lb() >= VT{0}) { z.meet_bot(); }
   if(z.is_bot()) { return; }
 
@@ -650,12 +650,11 @@ CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
   // When x.ub < 0, the form (x.ub + 1) * z - 1 is kept: x.ub * z could underflow to -oo although
   // x.ub * z + (z - 1) is representable.
   if(x.ub() >= VT{0}) {
-    y.ub().meet(Arith::clamp_ub(Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub()))));
+    y.ub().meet(Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub())));
   }
   else {
     y.ub().meet(Arith::clamp_ub(Arith::dec(Arith::mul(Arith::inc(x.ub()), z.lb()))));
   }
-
   if(y.is_bot()) { return; }
 
   // X: 4-corner hull of fdiv(y, z).
@@ -775,12 +774,12 @@ CUDA INLINE constexpr void ztdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
                     Arith::sub(Arith::mul(x.lb(), z.ub()), Arith::dec(z.ub()))));
   }
 
-  if(x.ub() >= VT{0}) { // (x.ub + 1) * z - 1 computed as x.ub * z + (z - 1)
+  if(x.ub() < VT{0}) {
+    y.ub().meet(Arith::clamp_ub(max(Arith::mul(x.ub(), z.lb()), Arith::mul(x.ub(), z.ub()))));
+  }
+  else {  // (x.ub + 1) * z - 1 computed as x.ub * z + (z - 1)
     y.ub().meet(max(Arith::add(Arith::mul(x.ub(), z.lb()), Arith::dec(z.lb())),
                     Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub()))));
-  }
-  else {
-    y.ub().meet(Arith::clamp_ub(max(Arith::mul(x.ub(), z.lb()), Arith::mul(x.ub(), z.ub()))));
   }
   if(y.is_bot()) { return; }
 
