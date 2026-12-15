@@ -365,8 +365,8 @@ void benchmark(const char* itv_name, bool csv) {
   std::vector<std::tuple<Sig, PropKind>> prop_kinds = {
     // {ADD, P},
     // {SUB, P},
+    {MUL, FP},
     {MULDIV, FP},
-    // {MUL, FP},
     // {TDIV, FP},
     // {FDIV, FP},
     // {CDIV, FP},
@@ -396,7 +396,7 @@ void benchmark(const char* itv_name, bool csv) {
     int64_t concrete_propag_ns = 0;
     // int max = 40;
     // for(int bound = 0; bound <= max; ++bound) {
-    if(true) { int bound = 15;
+    if(true) { int bound = 20;
       Itv x = Itv(-bound, bound);
       Itv y = Itv(-bound, bound);
       Itv z = Itv(-bound, bound);

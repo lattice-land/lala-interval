@@ -279,7 +279,6 @@ public:
       u.meet(max(max(Arith::fdiv(a.l, b.l), Arith::fdiv(a.l, b.u)), max(Arith::fdiv(a.u, b.l), Arith::fdiv(a.u, b.u))));
     }
     else if(a.l > 0 || a.u < 0) {
-      neq_zero();
       l.meet(min<VT>(a.l, Arith::neg(a.u)));
       u.meet(max<VT>(Arith::neg(a.l), a.u));
     }
@@ -599,7 +598,7 @@ CUDA INLINE constexpr void zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y
   if(y.is_bot()) { return; }
   z.mul_back(x, y);
   if(z.is_bot()) { return; }
-  x.mul(y, z);
+  x.mul_nobot(y, z);
 }
 
 // This propagator for multiplication `x = y * z` is more precise than `zmul` but more costly as it relies on floor and ceil divisions.
