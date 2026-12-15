@@ -1,0 +1,13 @@
+Eclipse lib(ic), results:
+
+[-15,-12] Sound and complete on singleton. Not the best on 7382188 examples for 29029888 tested.
+[-11, -8] Sound and complete on singleton. Not the best on 6567222 examples for 25093632 tested.
+[-7, -3] Sound and complete on singleton. Not the best on 7352660 examples for 25831680 tested.
+[-2, 2] Sound and complete on singleton. Not the best on 4178770 examples for 19681280 tested.
+[3, 10] Sound and complete on singleton. Not the best on 1480935 examples for 18697216 tested.
+[11, 15] Sound and complete on singleton. Not the best on 11250 examples for 3690240 tested.
+
+26973025 / 122023936
+
+
+Eclipse lib(gfd), results:

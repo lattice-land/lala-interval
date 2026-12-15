@@ -5,38 +5,49 @@
 
 #include "lala/lb.hpp"
 #include "lala/ub.hpp"
+#include "lala/zarith.hpp"
 
 namespace lala {
 
-template <class VT, class Mem>
+template <class VT, class Arith, class Mem>
 class ZInterval;
 
-template <class VT, class Mem>
-CUDA INLINE constexpr ZInterval<VT, Mem> join(ZInterval<VT, Mem> a, ZInterval<VT, Mem> b);
-template <class VT, class Mem>
-CUDA INLINE constexpr ZInterval<VT, Mem> join_nobot(ZInterval<VT, Mem> a, ZInterval<VT, Mem> b);
+template <class VT, class Arith, class Mem>
+CUDA INLINE constexpr ZInterval<VT, Arith, Mem> join(ZInterval<VT, Arith, Mem> a, ZInterval<VT, Arith, Mem> b);
+template <class VT, class Mem, class Arith>
+CUDA INLINE constexpr ZInterval<VT, Arith, Mem> join_nobot(ZInterval<VT, Arith, Mem> a, ZInterval<VT, Arith, Mem> b);
 
 namespace tell {
-template<class VT>
-CUDA INLINE constexpr void zfdiv_fast2(ZInterval<VT,battery::local_memory>& x, ZInterval<VT,battery::local_memory>& y, ZInterval<VT,battery::local_memory>& z);
+
+template<class VT, class Arith>
+CUDA constexpr void zfdiv(ZInterval<VT, Arith, battery::local_memory>& x, ZInterval<VT, Arith, battery::local_memory>& y, ZInterval<VT, Arith, battery::local_memory>& z);
+
+template<class VT, class Arith>
+CUDA constexpr void zcdiv(ZInterval<VT, Arith, battery::local_memory>& x, ZInterval<VT, Arith, battery::local_memory>& y, ZInterval<VT, Arith, battery::local_memory>& z);
+
+template<class VT, class Arith>
+CUDA constexpr void zediv(ZInterval<VT, Arith, battery::local_memory>& x, ZInterval<VT, Arith, battery::local_memory>& y, ZInterval<VT, Arith, battery::local_memory>& z);
+
+template<class VT, class Arith>
+CUDA constexpr void ztdiv(ZInterval<VT, Arith, battery::local_memory>& x, ZInterval<VT, Arith, battery::local_memory>& y, ZInterval<VT, Arith, battery::local_memory>& z);
+
 }
-template <class VT, class Mem = battery::local_memory>
+
+template <class VT, class Arith = InfinityArithmetic<VT>, class Mem = battery::local_memory>
 class ZInterval {
 public:
   using value_type = VT;
   using memory_type = Mem;
+  using arithmetic_type = Arith;
   using lb_type = LB<value_type, memory_type>;
   using ub_type = UB<value_type, memory_type>;
-  using this_type = ZInterval<value_type, memory_type>;
-  using basic_type = ZInterval<value_type>;
+  using this_type = ZInterval<value_type, arithmetic_type, memory_type>;
+  using basic_type = ZInterval<value_type, Arith, battery::local_memory>;
 
-  template <class VT2, class Mem2>
+  template <class VT2, class Arith2, class Mem2>
   friend class ZInterval;
 
-  template<class VT2>
-  friend CUDA INLINE constexpr void tell::zfdiv_fast2(ZInterval<VT2>& x, ZInterval<VT2>& y, ZInterval<VT2>& z);
-
-
+  constexpr static const bool is_bounded = !arithmetic_type::has_infinities;
   constexpr static const bool is_totally_ordered = false;
   constexpr static const char* name = "ZInterval";
 
@@ -56,14 +67,14 @@ public:
   CUDA constexpr ZInterval(value_type l, value_type u): l(l), u(u) {}
 
   template <class Mem2>
-  CUDA constexpr ZInterval(const ZInterval<value_type, Mem2>& other)
+  CUDA constexpr ZInterval(const ZInterval<value_type, Arith, Mem2>& other)
    : l(other.l)
    , u(other.u)
   {}
 
   constexpr this_type& operator=(const this_type&) = default;
   template <class Mem2>
-  CUDA INLINE constexpr this_type& operator=(const ZInterval<value_type, Mem2>& other) {
+  CUDA INLINE constexpr this_type& operator=(const ZInterval<value_type, Arith, Mem2>& other) {
     l = other.l;
     u = other.u;
     return *this;
@@ -144,7 +155,6 @@ public:
     return r;
   }
 
-
   CUDA INLINE constexpr bool eq_nobot(basic_type other) const {
     return l == other.l && u == other.u;
   }
@@ -167,17 +177,27 @@ public:
 
   /** precondition: `!is_bot()` */
   CUDA constexpr value_type midpoint() const {
-    if(l.is_top() && u.is_top()) return 0;
-    if(l.is_top()) return l + VT{1}; // the largest negative number representable.
-    if(u.is_top()) return u - VT{1}; // the largest positive number representable.
+    if constexpr(!is_bounded) {
+      if(l.is_top() && u.is_top()) return l.is_top() == VT{0} ? VT{1} : VT{0};
+      if(l.is_top()) return Arith::smallest();
+      if(u.is_top()) return Arith::largest();
+    }
     return battery::midpoint(l, u);
+  }
+
+  CUDA INLINE constexpr this_type& neg() {
+    if(is_bot()) { return *this; }
+    auto tmp = l;
+    l = Arith::neg(u);
+    u = Arith::neg(tmp);
+    return *this;
   }
 
   /** Abstract functions. */
 
   CUDA INLINE UB<size_t> count() const {
     if(is_bot()) { return 0; }
-    if(l.is_top() || u.is_top()) { return UB<size_t>::top(); }
+    if(!is_bounded && (l.is_top() || u.is_top())) { return UB<size_t>::top(); }
     return u - l + size_t{1};
   }
 
@@ -199,109 +219,120 @@ public:
   // Given the current interval [l,u], it computes `meet([l,u], -a)`.
   CUDA INLINE constexpr this_type& neg(basic_type a) {
     if(a.is_bot()) { return meet_bot(); }
-    if(!a.u.is_top()) { l.meet(-a.u); }
-    if(!a.l.is_top()) { u.meet(-a.l); }
+    l.meet(Arith::neg(a.u));
+    u.meet(Arith::neg(a.l));
+    return *this;
+  }
+
+  CUDA INLINE constexpr this_type& add_nobot(basic_type a, basic_type b) {
+    l.meet(Arith::clamp_lb(Arith::add(a.l, b.l)));
+    u.meet(Arith::clamp_ub(Arith::add(a.u, b.u)));
     return *this;
   }
 
   // Given the current interval [l,u], it computes `meet([l,u], a + b)`.
   CUDA INLINE constexpr this_type& add(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    if(!a.l.is_top() && !b.l.is_top()) { l.meet(a.l + b.l); }
-    if(!a.u.is_top() && !b.u.is_top()) { u.meet(a.u + b.u); }
+    return add_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& sub_nobot(basic_type a, basic_type b) {
+    l.meet(Arith::clamp_lb(Arith::sub(a.l, b.u)));
+    u.meet(Arith::clamp_ub(Arith::sub(a.u, b.l)));
     return *this;
   }
 
   // Given the current interval [l,u], it computes `meet([l,u], a - b)`.
   CUDA INLINE constexpr this_type& sub(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    if(!a.l.is_top() && !b.l.is_top()) { l.meet(a.l - b.u); }
-    if(!a.u.is_top() && !b.u.is_top()) { u.meet(a.u - b.l); }
+    return sub_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& mul_nobot(basic_type a, basic_type b) {
+    using battery::min;
+    using battery::max;
+    l.meet(Arith::clamp_lb(
+            min(min(Arith::mul(a.l, b.l), Arith::mul(a.l, b.u)),
+                min(Arith::mul(a.u, b.l), Arith::mul(a.u, b.u)))));
+    u.meet(Arith::clamp_ub(
+            max(max(Arith::mul(a.l, b.l), Arith::mul(a.l, b.u)),
+                max(Arith::mul(a.u, b.l), Arith::mul(a.u, b.u)))));
     return *this;
   }
 
   // Given the current interval [l,u], it computes `meet([l,u], a * b)`.
   CUDA INLINE constexpr this_type& mul(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    if(!a.l.is_top() && !a.u.is_top() && !b.l.is_top() && !b.u.is_top()) {
-      l.meet(min(min(a.l * b.l, a.l * b.u), min(a.u * b.l, a.u * b.u)));
-      u.meet(max(max(a.l * b.l, a.l * b.u), max(a.u * b.l, a.u * b.u)));
-    }
-    return *this;
-  }
-
-  // Let a = _ * x where _ can be anything, then `mul_back_zero` removes 0 from x (if possible) whenever 0 is not in a.
-  CUDA INLINE constexpr this_type& mul_back_zero(basic_type a) {
-    if(a.l > 0 || a.u < 0) { neq_zero(); }
-    return *this;
-  }
-
-  // Let a = b * x, `mul_back_nz` computes the interval of `x` given a and b, without caring about the case where `0 notin a` (taken care of by `mul_back_zero`).
-  // Why exposing `mul_back_zero` and `mul_back_nz` when we already have `mulb`?
-  //   When implementing a propagator for `x = y * z`, it results in faster convergence to compute `z.mul_back_zero(x) ; y.mul_back_nz(x,z) ; y.mul_back_zero(x); z.mul_back_nz(x,y); ` instead of `y.mul_back(x,z); z.mul_back(x,y);` (if both were merged).
-  CUDA INLINE constexpr this_type& mul_back_nz(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
-    using battery::cdiv;
-    using battery::fdiv;
-    if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    if(!a.l.is_top() && !a.u.is_top() && !b.l.is_top() && !b.u.is_top()) {
-      if(b.l > 0 || b.u < 0) {
-        l.meet(min(min(cdiv<VT>(a.l, b.l), cdiv<VT>(a.l, b.u)), min(cdiv<VT>(a.u, b.l), cdiv<VT>(a.u, b.u))));
-        u.meet(max(max(fdiv<VT>(a.l, b.l), fdiv<VT>(a.l, b.u)), max(fdiv<VT>(a.u, b.l), fdiv<VT>(a.u, b.u))));
-      }
-      else if(b.l < 0 && b.u > 0 && (a.l > 0 || a.u < 0)) {
-        l.meet(min<VT>(a.l, -a.u));
-        u.meet(max<VT>(-a.l, a.u));
-      }
-    }
-    return *this;
+    return mul_nobot(a, b);
   }
 
   // Let a = b * x, `mul_back` computes the interval of `x` given a and b.
   CUDA INLINE constexpr this_type& mul_back(basic_type a, basic_type b) {
-    mul_back_zero(a);
-    mul_back_nz(a, b);
+    using battery::min;
+    using battery::max;
+    if(a.is_bot()) { return meet_bot(); }
+    // a != 0 implies b != 0 (and x != 0 which is taken care of in the if-else branches).
+    if(a.l > 0 || a.u < 0) { b.neq_zero(); }
+    if(b.is_bot()) { return meet_bot(); }
+    if(b.l > 0 || b.u < 0) {
+      l.meet(min(min(Arith::cdiv(a.l, b.l), Arith::cdiv(a.l, b.u)), min(Arith::cdiv(a.u, b.l), Arith::cdiv(a.u, b.u))));
+      u.meet(max(max(Arith::fdiv(a.l, b.l), Arith::fdiv(a.l, b.u)), max(Arith::fdiv(a.u, b.l), Arith::fdiv(a.u, b.u))));
+    }
+    else if(a.l > 0 || a.u < 0) {
+      l.meet(min<VT>(a.l, Arith::neg(a.u)));
+      u.meet(max<VT>(Arith::neg(a.l), a.u));
+    }
+    return *this;
+  }
+
+  CUDA INLINE constexpr this_type& min_nobot(basic_type a, basic_type b) {
+    using battery::min;
+    l.meet(min(a.l, b.l));
+    u.meet(min(a.u, b.u));
     return *this;
   }
 
   CUDA INLINE constexpr this_type& min(basic_type a, basic_type b) {
-    using battery::min;
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    l.meet(min(a.l, b.l));
-    u.meet(min(a.u, b.u));
+    return min_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& min_back_nobot(basic_type a, basic_type b) {
+    l.meet(a.l);
+    if(a.u < b.l) { u.meet(a.u); }
     return *this;
   }
 
   // Let a = min(b, x), we update x according to a and b.
   CUDA INLINE constexpr this_type& min_back(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    l.meet(a.l);
-    if(a.u < b.l) { u.meet(a.u); }
-    return *this;
+    return min_back_nobot(a, b);
   }
 
-  CUDA INLINE constexpr this_type& max(basic_type a, basic_type b) {
+  CUDA INLINE constexpr this_type& max_nobot(basic_type a, basic_type b) {
     using battery::max;
-    if(a.is_bot() || b.is_bot()) { return meet_bot(); }
     l.meet(max(a.l, b.l));
     u.meet(max(a.u, b.u));
     return *this;
   }
 
-  CUDA INLINE constexpr this_type& max_back(basic_type a, basic_type b) {
+  CUDA INLINE constexpr this_type& max(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return max_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& max_back_nobot(basic_type a, basic_type b) {
     if(a.l > b.u) { l.meet(a.l); }
     u.meet(a.u);
     return *this;
   }
 
-  // Let x = (a = b), we update x according to a and b.
-  // precondition: x <= [0,1]
-  CUDA INLINE constexpr this_type& req(basic_type a, basic_type b) {
+  CUDA INLINE constexpr this_type& max_back(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return max_back_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& req_nobot(basic_type a, basic_type b) {
     if(a.l == b.u && a.u == b.l) {
       l.meet(VT{1});
     }
@@ -311,25 +342,35 @@ public:
     return *this;
   }
 
+  // Let x = (a = b), we update x according to a and b.
+  // precondition: x <= [0,1]
+  CUDA INLINE constexpr this_type& req(basic_type a, basic_type b) {
+    if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return req_nobot(a, b);
+  }
+
   // Let a = (b = x), we update x according to a and b.
   // precondition: a <= [0,1]
-  CUDA INLINE constexpr this_type& req_back(basic_type a, basic_type b) {
-    if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+  CUDA INLINE constexpr this_type& req_back_nobot(basic_type a, basic_type b) {
     if(a.l == VT{1}) {
       l.meet(b.l);
       u.meet(b.u);
     }
     else if(a.u == VT{0} && b.l == b.u) {
-      if(l == b.l) { l.meet(l + VT{1}); }
-      if(u == b.u) { u.meet(u - VT{1}); }
+      if(l == b.l) { l.meet(Arith::clamp_lb(Arith::inc(l))); }
+      if(u == b.u) { u.meet(Arith::clamp_ub(Arith::dec(u))); }
     }
     return *this;
   }
 
-  // Let x = (a <= b), we update x according to a and b.
-  // precondition: x <= [0,1]
-  CUDA INLINE constexpr this_type& rleq(basic_type a, basic_type b) {
+  // Let a = (b = x), we update x according to a and b.
+  // precondition: a <= [0,1]
+  CUDA INLINE constexpr this_type& req_back(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return req_back_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& rleq_nobot(basic_type a, basic_type b) {
     if(a.u <= b.l) {
       l.meet(VT{1});
     }
@@ -339,15 +380,36 @@ public:
     return *this;
   }
 
-  // Let a = (x <= b), we update x according to a and b.
-  // precondition: a <= [0,1]
-  CUDA INLINE constexpr this_type& rleq_lback(basic_type a, basic_type b) {
+  // Let x = (a <= b), we update x according to a and b.
+  // precondition: x <= [0,1]
+  CUDA INLINE constexpr this_type& rleq(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return rleq_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& rleq_lback_nobot(basic_type a, basic_type b) {
     if(a.l == VT{1}) {
       u.meet(b.u);
     }
     else if(a.u == VT{0}) {
-      l.meet(b.l + VT{1});
+      l.meet(Arith::clamp_lb(Arith::inc(b.l)));
+    }
+    return *this;
+  }
+
+  // Let a = (x <= b), we update x according to a and b.
+  // precondition: a <= [0,1]
+  CUDA INLINE constexpr this_type& rleq_lback(basic_type a, basic_type b) {
+    if(a.is_bot() || b.is_bot()) { return meet_bot(); }
+    return rleq_lback_nobot(a, b);
+  }
+
+  CUDA INLINE constexpr this_type& rleq_rback_nobot(basic_type a, basic_type b) {
+    if(a.l == VT{1}) {
+      l.meet(b.l);
+    }
+    else if(a.u == VT{0}) {
+      u.meet(Arith::clamp_ub(Arith::dec(b.u)));
     }
     return *this;
   }
@@ -356,422 +418,138 @@ public:
   // precondition: a <= [0,1]
   CUDA INLINE constexpr this_type& rleq_rback(basic_type a, basic_type b) {
     if(a.is_bot() || b.is_bot()) { return meet_bot(); }
-    if(a.l == VT{1}) {
-      l.meet(b.l);
-    }
-    else if(a.u == VT{0}) {
-      u.meet(b.u - VT{1});
-    }
-    return *this;
+    return rleq_rback_nobot(a, b);
   }
 
-private:
-  // precondition: b.lb() != 0 && b.ub() != 0.
-  template <class F>
-  CUDA INLINE constexpr this_type& div_(basic_type a, basic_type b, F divz) {
-    using battery::min;
-    using battery::max;
-    assert(b.l != 0 && b.u != 0);
-    if(a.is_bot() || b.is_bot()) { meet_bot(); }
-    else if(b.l < 0 && b.u > 0) { // With the split on Z, this part becomes useless (as well as the test in else if)
-      if(!a.u.is_top()) { l.meet(min<VT>(a.l, -a.u)); }
-      if(!a.l.is_top()) { u.meet(max<VT>(-a.l, a.u)); }
-    }
-    else if(!a.l.is_top() && !a.u.is_top() && !b.l.is_top() && !b.u.is_top()) {
-      l.meet(min(min(divz(a.l, b.l), divz(a.l, b.u)), min(divz(a.u, b.l), divz(a.u, b.u))));
-      u.meet(max(max(divz(a.l, b.l), divz(a.l, b.u)), max(divz(a.u, b.l), divz(a.u, b.u))));
-    }
-    return *this;
-  }
-
-public:
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& fdiv(basic_type a, basic_type b) {
-    return div_(a, b, battery::fdiv<VT>);
+    tell::zfdiv(*this, a, b);
+    return *this;
   }
 
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& cdiv(basic_type a, basic_type b) {
-    return div_(a, b, battery::cdiv<VT>);
+    tell::zcdiv(*this, a, b);
+    return *this;
   }
 
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& tdiv(basic_type a, basic_type b) {
-    return div_(a, b, battery::tdiv<VT>);
+    tell::ztdiv(*this, a, b);
+    return *this;
   }
 
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& ediv(basic_type a, basic_type b) {
-    return div_(a, b, battery::ediv<VT>);
+    tell::zediv(*this, a, b);
+    return *this;
   }
 
   // Let a = fdiv(x, b), this function updates the numerator x according to a and b.
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& fdiv_num(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
-    assert(b.l != 0 && b.u != 0);
-    if(a.is_bot() || b.is_bot()) { meet_bot(); }
-    else if(b.l < 0 && b.u > 0) {   // TO CONFIRM: never useful??
-      l.meet(min(min<VT>(a.l, -a.u), min<VT>(a.l * b.u, (a.u + VT{1}) * b.l + VT{1})));
-      u.meet(max(max<VT>(-a.l, a.u), max<VT>(a.l * b.l, (a.u + VT{1}) * b.u - VT{1})));
-    }
-    else {
-      l.meet(min(min<VT>(a.l * b.l, a.l * b.u), min<VT>((a.u + VT{1}) * b.l + VT{1}, (a.u + VT{1}) * b.u + VT{1})));
-      u.meet(max(max<VT>(a.l * b.l, a.l * b.u), max<VT>((a.u + VT{1}) * b.l - VT{1}, (a.u + VT{1}) * b.u - VT{1})));
-    }
+    tell::zfdiv(a, *this, b);
     return *this;
   }
 
   // Let a = cdiv(x, b), this function updates the numerator x according to a and b.
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& cdiv_num(basic_type a, basic_type b) {
-    return fdiv_num(basic_type::top().neg(a), basic_type::top().neg(b));
+    tell::zcdiv(a, *this, b);
+    return *this;
   }
 
   // Let a = tdiv(x, b), this function updates the numerator x according to a and b.
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& tdiv_num(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
-    assert(b.l != 0 && b.u != 0);
-    if(a.is_bot() || b.is_bot()) { meet_bot(); }
-    else if(a.l > 0) { fdiv_num(a, b); }
-    else if(a.u < 0) { cdiv_num(a, b); }
-    else {
-      basic_type r(min<VT>(b.l, VT{-b.u}) + VT{1}, max<VT>(VT{-b.l}, b.u) - VT{1});
-      r.join(basic_type::top().cdiv_num(basic_type(a.l, -1), b));
-      r.join(basic_type::top().fdiv_num(basic_type(1, a.u), b));
-      meet(r);
-    }
+    tell::ztdiv(a, *this, b);
     return *this;
   }
 
   // Let a = ediv(x, b), this function updates the numerator x according to a and b.
   // precondition: b.lb() != 0 && b.ub() != 0.
   CUDA INLINE constexpr this_type& ediv_num(basic_type a, basic_type b) {
-    assert(b.l != 0 && b.u != 0);
-    if(a.is_bot() || b.is_bot()) { meet_bot(); }
-    else if(b.l > 0) { fdiv_num(a, b); }
-    else if(b.u < 0) { cdiv_num(a, b); }
-    else { // TO CONFIRM: With the split on Z, this part becomes useless
-      meet(::lala::join(
-            basic_type::top().cdiv_num(a, basic_type(b.l, -1)),
-            basic_type::top().fdiv_num(a, basic_type(1, b.u))));
-    }
+    tell::zediv(a, *this, b);
     return *this;
   }
 
   // Let a = fdiv(b, x), this function updates the denominator x according to a and b.
   CUDA INLINE constexpr this_type& fdiv_den(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
-    using battery::fdiv;
-    using battery::cdiv;
-    if(a.is_bot() || b.is_bot()) { meet_bot(); }
-    else if(a.l > 0 || a.u + VT{1} < 0) {
-      if(b.l > 0) {
-        l.meet(min(fdiv<VT>(b.l, a.u + VT{1}), fdiv<VT>(b.u, a.u + VT{1})) + VT{1});
-        u.meet(max(fdiv<VT>(b.l, a.l), fdiv<VT>(b.u, a.l)));
-      }
-      else if(b.u < 0) {
-        l.meet(min(cdiv<VT>(b.l, a.l), cdiv<VT>(b.u, a.l)));
-        u.meet(max(cdiv<VT>(b.l, a.u + VT{1}), cdiv<VT>(b.u, a.u + VT{1})) - VT{1});
-      }
-      else {
-        meet(::lala::join(
-          basic_type::top().fdiv_den(a, basic_type(b.l, -1)),
-          basic_type::top().fdiv_den(a, basic_type(1, b.u))));
-      }
-    }
-    else if(a.l == 0 && a.u == 0) {
-      if(b.l > 0) { l.meet(b.l + VT{1}); }
-      else if(b.u < 0) { u.meet(b.u - VT{1}); }
-    }
-    else if(a.l == -1 && a.u == -1) {
-      if(b.l > 0) { u.meet(-b.l); }
-      else if(b.u < 0) { l.meet(-b.u); }
-      else {
-        // note: join_nobot is fine here as all arguments are normalized (either bot or non-empty).
-        meet(::lala::join_nobot(
-          b.l != 0 ? basic_type(1, UB2::top()) : basic_type::bot(),
-          b.u != 0 ? basic_type(LB2::top(), -1) : basic_type::bot()));
-      }
-    }
-    else {
-      basic_type r(basic_type::top().fdiv_den(basic_type(a.l, -2), b));
-      r.join(basic_type::top().fdiv_den(basic_type(max<VT>(a.l,-1),-1), b));
-      r.join(basic_type::top().fdiv_den(basic_type(0, min<VT>(a.u, 0)), b));
-      r.join(basic_type::top().fdiv_den(basic_type(1, a.u), b));
-      meet(r);
-    }
+    tell::zfdiv(a, b, *this);
     return *this;
   }
 
   // Let a = cdiv(b, x), this function updates the denominator x according to a and b.
   CUDA INLINE constexpr this_type& cdiv_den(basic_type a, basic_type b) {
-    return fdiv_den(basic_type::top().neg(a), basic_type::top().neg(b));
+    tell::zcdiv(a, b, *this);
+    return *this;
   }
 
   // Let a = tdiv(b, x), this function updates the denominator x according to a and b.
   // precondition: lb() != 0 && ub() != 0
   CUDA INLINE constexpr this_type& tdiv_den(basic_type a, basic_type b) {
-    using battery::min;
-    using battery::max;
-    assert(l != 0 && u != 0);
-    if(a.is_bot() || b.is_bot() || is_bot()) { meet_bot(); }
-    else if(a.l > 0) { fdiv_den(a, b); }
-    else if(a.u < 0) { cdiv_den(a, b); }
-    else if(a.is_singleton(0)) {
-      if(l > 0 && (b.l > 0 || b.u < 0)) {
-        l.meet(max(b.l + VT{1}, VT{-b.u} + VT{1}));
-      }
-      else if(u < 0 && (b.l > 0 || b.u < 0)) {
-        u.meet(min(VT{-b.l} - VT{1}, b.u - VT{1}));
-      }
-      // HERE an alternative implementation (unfolding the one above, maybe a bit clearer).
-      // if(b.l > 0 && l > 0) { return basic_type(b.l + VT{1}, UB2:top()); }
-      // if(b.l > 0 && u < 0) { return basic_type(LB2::top(), -b.l - VT{1}); }
-      // if(b.u < 0 && l > 0) { return basic_type(-b.u + VT{1}, UB2:top()); }
-      // if(b.u < 0 && u < 0) { return basic_type(LB2::top(), b.u - VT{1}); }
-    }
-    else {
-      basic_type r(*this);
-      r.tdiv_den(basic_type(0, 0), b);
-      r.join(basic_type::top().cdiv_den(basic_type(a.l, -1), b));
-      r.join(basic_type::top().fdiv_den(basic_type(1, a.u), b));
-      meet(r);
-    }
+    tell::ztdiv(a, b, *this);
     return *this;
   }
 
   // Let a = ediv(b, x), this function updates the denominator x according to a and b.
   // precondition: lb() != 0 && ub() != 0
   CUDA INLINE constexpr this_type& ediv_den(basic_type a, basic_type b) {
-    assert(l != 0 && u != 0);
-    if(a.is_bot() || b.is_bot() || is_bot()) { meet_bot(); }
-    else if(l > 0) { fdiv_den(a, b); }
-    else if(u < 0) { cdiv_den(a, b); }
-    else {
-      meet(::lala::join(
-        basic_type::top().fdiv_den(a, b),
-        basic_type::top().cdiv_den(a, b)));
-    }
+    tell::zediv(a, b, *this);
     return *this;
   }
 };
 
 // Lattice operations
 
-template <class VT, class Mem>
-CUDA INLINE constexpr ZInterval<VT, Mem> join(ZInterval<VT, Mem> a, ZInterval<VT, Mem> b) {
+template <class VT, class Arith, class Mem>
+CUDA INLINE constexpr ZInterval<VT, Arith, Mem> join(ZInterval<VT, Arith, Mem> a, ZInterval<VT, Arith, Mem> b) {
   a.join(b);
   return a;
 }
 
-template <class VT, class Mem>
-CUDA INLINE constexpr ZInterval<VT, Mem> meet(ZInterval<VT, Mem> a, ZInterval<VT, Mem> b) {
+template <class VT, class Arith, class Mem>
+CUDA INLINE constexpr ZInterval<VT, Arith, Mem> meet(ZInterval<VT, Arith, Mem> a, ZInterval<VT, Arith, Mem> b) {
   a.meet(b);
   return a;
 }
 
-template <class VT, class Mem>
-CUDA INLINE constexpr ZInterval<VT, Mem> join_nobot(ZInterval<VT, Mem> a, ZInterval<VT, Mem> b) {
+template <class VT, class Arith, class Mem>
+CUDA INLINE constexpr ZInterval<VT, Arith, Mem> join_nobot(ZInterval<VT, Arith, Mem> a, ZInterval<VT, Arith, Mem> b) {
   a.join_nobot(b);
   return a;
 }
 
-template<class VT, class Mem1, class Mem2>
-CUDA INLINE constexpr bool operator==(const ZInterval<VT, Mem1>& a, const ZInterval<VT, Mem2>& b)
+template<class VT, class Arith, class Mem1, class Mem2>
+CUDA INLINE constexpr bool operator==(const ZInterval<VT, Arith, Mem1>& a, const ZInterval<VT, Arith, Mem2>& b)
 {
   return a.eq(b);
 }
 
-template<class VT, class Mem1, class Mem2>
-CUDA INLINE constexpr bool operator!=(const ZInterval<VT, Mem1>& a, const ZInterval<VT, Mem2>& b)
+template<class VT, class Arith, class Mem1, class Mem2>
+CUDA INLINE constexpr bool operator!=(const ZInterval<VT, Arith, Mem1>& a, const ZInterval<VT, Arith, Mem2>& b)
 {
   return !(a == b);
 }
 
-template<class VT, class Mem>
-std::ostream& operator<<(std::ostream &s, const ZInterval<VT, Mem> &itv) {
+template<class VT, class Arith, class Mem>
+std::ostream& operator<<(std::ostream &s, const ZInterval<VT, Arith, Mem> &itv) {
   return s << "[" << itv.lb() << "," << itv.ub() << "]";
 }
 
 namespace tell {
 
-template<class VT>
-CUDA INLINE constexpr void zadd(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.add(y, z);
-  y.sub(x, z);
-  z.sub(x, y);
-}
-
-template<class VT>
-CUDA INLINE constexpr void zsub(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  zadd(y, x, z);
-}
-
-template<class VT>
-CUDA INLINE constexpr void zmul(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.mul(y, z);
-  z.mul_back_zero(x);
-  y.mul_back_nz(x, z);
-  y.mul_back_zero(x);
-  z.mul_back_nz(x, y);
-  x.mul(y, z);
-}
-
-template<class VT>
-CUDA INLINE constexpr void zfdiv_fast(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  z.neq_zero();
-  // x.fdiv(y, z);
-  // z.fdiv_den(x, y);
-  y.fdiv_num(x, z);
-  // z.neq_zero();
-  // x.fdiv(y, z);
-}
-
-// Must be used in cooperation with split on z.
-// precondition: z <= 0 || z >= 0
-template<class VT>
-CUDA INLINE constexpr void zfdiv_fast2(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  using battery::fdiv;
-  using battery::cdiv;
-  using battery::min;
-  using battery::max;
-  z.neq_zero();
-  // assert(z.ub() < 0 || z.lb() > 0);
-  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
-  if(x.l.is_top() || x.u.is_top() || y.l.is_top() || y.u.is_top() || z.l.is_top() || z.u.is_top()) { return; }
-
-  // DIV (x.fdiv(y, z);)
-  // When we split on `z`, this part of the code is useless.
-  // if(z.l < 0 && z.u > 0) {
-  //   if(!y.u.is_top()) { x.l.meet(min<VT>(y.l, -y.u)); }
-  //   if(!y.l.is_top()) { x.u.meet(max<VT>(-y.l, y.u)); }
-  // }
-  // else {
-    x.l.meet(min(min(fdiv<VT>(y.l, z.l), fdiv<VT>(y.l, z.u)), min(fdiv<VT>(y.u, z.l), fdiv<VT>(y.u, z.u))));
-    x.u.meet(max(max(fdiv<VT>(y.l, z.l), fdiv<VT>(y.l, z.u)), max(fdiv<VT>(y.u, z.l), fdiv<VT>(y.u, z.u))));
-  // }
-  if(x.is_bot()) { return; }
-
-  // DEN (z.fdiv_den(x, y);)
-  if(y.l <= 0 && y.u >= 0 && x.l <= 0 && x.u >= 0) {
-    // skip, there is nothing we can do.
-  }
-  else {
-    if(x.l > 0) {
-      // z.l.meet(min<VT>(cdiv<VT>(y.l, x.l), fdiv<VT>(max<VT>(1,y.l), x.u + VT{1}) + VT{1}));
-      // z.u.meet(max<VT>(cdiv<VT>(min<VT>(-1, y.u), x.u + VT{1}) - VT{1}, fdiv<VT>(y.u, x.l)));
-      if(y.l >= 0 && y.u > 0) {
-        z.l.meet(fdiv<VT>(max<VT>(1,y.l), x.u + VT{1}) + VT{1});
-        z.u.meet(fdiv<VT>(y.u, x.l));
-      }
-      else if(y.u < 0 && y.l <= 0) {
-        z.l.meet(cdiv<VT>(y.l, x.l));
-        z.u.meet(cdiv<VT>(min<VT>(-1, y.u), x.u + VT{1}) - VT{1});
-      }
-      else {
-        z.l.meet(cdiv<VT>(y.l, x.l));
-        z.u.meet(fdiv<VT>(y.u, x.l));
-      }
-    }
-    else if(x.u < VT{-1}) {
-      // z.l.meet(min<VT>(cdiv<VT>(min<VT>(-1, y.u), x.l), fdiv<VT>(y.u, x.u + VT{1}) + VT{1}));
-      // z.u.meet(max<VT>(cdiv<VT>(y.l, x.u + VT{1}) - VT{1}, fdiv<VT>(max<VT>(1, y.l), x.l)));
-      if(y.l >= 0 && y.u > 0) {
-        z.l.meet(fdiv<VT>(y.u, x.u + VT{1}) + VT{1});
-        z.u.meet(fdiv<VT>(y.l, x.l));
-      }
-      else if(y.l < 0 && y.u <= 0) {
-        z.l.meet(cdiv<VT>(y.u, x.l));
-        z.u.meet(cdiv<VT>(y.l, x.u + VT{1}) - VT{1});
-      }
-      else {
-        z.l.meet(fdiv<VT>(y.u, x.u + VT{1}) + VT{1});
-        z.u.meet(cdiv<VT>(y.l, x.u + VT{1}) - VT{1});
-      }
-    }
-    else if(x.is_singleton(VT{0})) {
-      if(y.u < 0) { z.u.meet(y.u - VT{1}); }
-      else /* if(y.l > 0) */ { z.l.meet(y.l + VT{1}); }
-    }
-    else if(x.l <= -1 && x.u == -1) {
-      if(y.l < 0 && y.u <= 0) { z.l.meet(cdiv<VT>(min<VT>(-1, y.u), x.l)); }
-      else if(y.u > 0 && y.l >= 0) { z.u.meet(fdiv<VT>(max<VT>(1, y.l), x.l)); }
-      else if(y.l == 0 && y.u == 0) { z.meet_bot(); }
-    }
-    else if(x.l == 0 && x.u > 0) {
-      if(y.l < 0 && y.u <= 0) { z.u.meet(cdiv<VT>(min<VT>(-1, y.u), x.u + VT{1}) - VT{1}); }
-      else if(y.u > 0 && y.l >= 0) { z.l.meet(fdiv<VT>(max<VT>(1, y.l), x.u + VT{1}) + VT{1}); }
-    }
-    else {
-      // assert(false);
-      // never reached after `div`.
-    }
-    if(z.is_bot()) { return; }
-  }
-  z.neq_zero();
-  // NUM (y.fdiv_num(x, z);)
-  y.l.meet(min(min<VT>(x.l * z.l, x.l * z.u), min<VT>((x.u + VT{1}) * z.l + VT{1}, (x.u + VT{1}) * z.u + VT{1})));
-  y.u.meet(max(max<VT>(x.l * z.l, x.l * z.u), max<VT>((x.u + VT{1}) * z.l - VT{1}, (x.u + VT{1}) * z.u - VT{1})));
-  if(y.is_bot()) { return; }
-
-  // DIV (x.fdiv(y, z);)
-  // When we split on `z`, this part of the code is useless.
-  // if(z.l < 0 && z.u > 0) {
-  //   if(!y.u.is_top()) { x.l.meet(min<VT>(y.l, -y.u)); }
-  //   if(!y.l.is_top()) { x.u.meet(max<VT>(-y.l, y.u)); }
-  // }
-  // else {
-    x.l.meet(min(min(fdiv<VT>(y.l, z.l), fdiv<VT>(y.l, z.u)), min(fdiv<VT>(y.u, z.l), fdiv<VT>(y.u, z.u))));
-    x.u.meet(max(max(fdiv<VT>(y.l, z.l), fdiv<VT>(y.l, z.u)), max(fdiv<VT>(y.u, z.l), fdiv<VT>(y.u, z.u))));
-  // }
-}
-
-template<class VT>
-CUDA INLINE constexpr void zcdiv_fast(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  z.neq_zero();
-  x.cdiv(y, z);
-  z.cdiv_den(x, y);
-  y.cdiv_num(x, z);
-  z.neq_zero();
-  x.cdiv(y, z);
-}
-
-template<class VT>
-CUDA INLINE constexpr void ztdiv_fast(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  z.neq_zero();
-  x.tdiv(y, z);
-  z.tdiv_den(x, y);
-  y.tdiv_num(x, z);
-  z.neq_zero();
-  x.tdiv(y, z);
-}
-
-template<class VT>
-CUDA INLINE constexpr void zediv_fast(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  z.neq_zero();
-  x.ediv(y, z);
-  z.ediv_den(x, y);
-  y.ediv_num(x, z);
-  z.neq_zero();
-  x.ediv(y, z);
-}
-
-template <class VT, class Prop>
-CUDA void splitjoin(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z, ZInterval<VT>& r, VT a, Prop prop) {
+template <class VT, class Arith, class Prop>
+CUDA void splitjoin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z, ZInterval<VT, Arith>& r, VT a, Prop prop) {
   using battery::min;
   using battery::max;
   if(!r.contains(a) || r.is_singleton()) {
     prop(x, y, z);
   }
   else {
-    ZInterval<VT> r2(r);
-    r.ub() = min<VT>(r.ub(), a - VT{1});
-    ZInterval<VT> x2(x), y2(y), z2(z); // note: must be declared after modifying `r` since `r` is either x, y, or z.
+    ZInterval<VT, Arith> r2(r);
+    r.ub() = min<VT>(r.ub(), Arith::dec(a));
+    ZInterval<VT, Arith> x2(x), y2(y), z2(z); // note: must be declared after modifying `r` since `r` is either x, y, or z.
     prop(x2, y2, z2);
     r = r2;
     r.lb() = max<VT>(r.lb(), a);
@@ -785,142 +563,454 @@ CUDA void splitjoin(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z, ZInter
   }
 }
 
-template<class VT>
-CUDA INLINE constexpr void zfdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  splitjoin(x, y, z, z, VT{0}, zfdiv_fast2<VT>);
+// Propagator of the subtraction `x = y + z`.
+// It is the strongest/best propagator for addition.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.III).
+template<class VT, class Arith>
+CUDA INLINE constexpr void zadd(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  // x <- x meet (y + z)
+  x.add_nobot(y, z);
+  if(x.is_bot()) { return; }
+  // y <- y meet (x - z)
+  y.sub_nobot(x, z);
+  if(y.is_bot()) { return; }
+  // z <- z meet (x - y)
+  z.sub_nobot(x, y);
 }
 
-template<class VT>
-CUDA INLINE constexpr void zcdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  splitjoin(x, y, z, z, VT{0}, zcdiv_fast<VT>);
+// Propagator of the subtraction `x = y - z`.
+// It is the strongest/best propagator for subtraction.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.III).
+template<class VT, class Arith>
+constexpr void zsub(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  zadd(y, x, z);
 }
 
-template<class VT>
-CUDA INLINE constexpr void ztdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  splitjoin(x, y, z, z, VT{0}, ztdiv_fast<VT>);
+// Standard multiplication propagator adapted from "Apt, K. R.; and Zoeteweij, P. An Analysis of Arithmetic Constraints on Integer Intervals. Constraints 2007."
+// It reaches its fixpoint faster than the propagator of Apt et al., but do not offer additional pruning.
+template<class VT, class Arith>
+CUDA INLINE constexpr void zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.mul_nobot(y, z);
+  if(x.is_bot()) { return; }
+  y.mul_back(x, z);
+  if(y.is_bot()) { return; }
+  z.mul_back(x, y);
+  if(z.is_bot()) { return; }
+  x.mul_nobot(y, z);
 }
 
-template<class VT>
-CUDA INLINE constexpr void zediv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  splitjoin(x, y, z, z, VT{0}, zediv_fast<VT>);
+// This propagator for multiplication `x = y * z` is more precise than `zmul` but more costly as it relies on floor and ceil divisions.
+template<class VT, class Arith>
+CUDA constexpr void zmul_precise(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  x.mul(y,z);
+  if(x.is_bot()) { return; }
+  if(!x.contains(0) || !z.contains(0)) {
+    tell::zfdiv(y, x, z);
+    tell::zcdiv(y, x, z);
+  }
+  if(!x.contains(0) || !y.contains(0)) {
+    tell::zfdiv(z, x, y);
+    tell::zcdiv(z, x, y);
+  }
 }
 
-template<class VT>
-CUDA INLINE constexpr void zmin(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.min(y, z);
-  y.min_back(x, z);
-  z.min_back(x, y);
+// Propagator of the floor division `x = y fdiv z` with `z >= 0`.
+// It is the strongest/best propagator for floor division with positive denominator.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.V).
+template<class VT, class Arith>
+CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  using battery::min;
+  using battery::max;
+  z.lb().meet(VT{1});
+  if(z.is_bot()) { return; }
+
+  // Z: x.lb * z <= y.ub
+  if(x.lb() > VT{0}) { z.ub().meet(Arith::fdiv(y.ub(), x.lb())); }
+  else if(x.lb() != VT{0}) { z.lb().meet(Arith::cdiv(y.ub(), x.lb())); }
+  else if(y.ub() < VT{0}) { z.meet_bot(); }
+  // Z: (x.ub + 1) * z >= y.lb + 1
+  // To avoid intermediate overflow of y.lb() + 1
+  //  Arith::cdiv(Arith::inc(y.lb()), Arith::inc(x.ub()))
+  // is rewritten into
+  //  Arith::inc(Arith::fdiv(y.lb(), Arith::inc(x.ub())))
+  if(x.ub() > VT{-1}) { z.lb().meet(Arith::clamp_lb(Arith::inc(Arith::fdiv(y.lb(), Arith::inc(x.ub()))))); }
+  else if(x.ub() != VT{-1}) { z.ub().meet(Arith::dec(Arith::cdiv(y.lb(), Arith::inc(x.ub())))); }
+  else if(y.lb() >= VT{0}) { z.meet_bot(); }
+  if(z.is_bot()) { return; }
+
+  // Y: hull of [x.lb*z, (x.ub+1)*z - 1] over the narrowed z.
+  y.lb().meet(Arith::clamp_lb(min(Arith::mul(x.lb(), z.lb()), Arith::mul(x.lb(), z.ub()))));
+  // Rewritting `(x.ub+1)*z - 1` to avoid overflow in edge cases.
+  // y.ub <= (x.ub + 1) * z - 1, which is maximal at z.ub if x.ub >= 0 and at z.lb otherwise.
+  // When x.ub >= 0, it is computed as x.ub * z + (z - 1): both terms are non-negative, so an overflow
+  // of an intermediate value means the exact bound is not representable (whereas inc(largest) is +oo).
+  // When x.ub < 0, the form (x.ub + 1) * z - 1 is kept: x.ub * z could underflow to -oo although
+  // x.ub * z + (z - 1) is representable.
+  if(x.ub() >= VT{0}) {
+    y.ub().meet(Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub())));
+  }
+  else {
+    y.ub().meet(Arith::clamp_ub(Arith::dec(Arith::mul(Arith::inc(x.ub()), z.lb()))));
+  }
+  if(y.is_bot()) { return; }
+
+  // X: 4-corner hull of fdiv(y, z).
+  x.lb().meet(min(min(Arith::fdiv(y.lb(), z.lb()), Arith::fdiv(y.lb(), z.ub())),
+                  min(Arith::fdiv(y.ub(), z.lb()), Arith::fdiv(y.ub(), z.ub()))));
+  x.ub().meet(max(max(Arith::fdiv(y.lb(), z.lb()), Arith::fdiv(y.lb(), z.ub())),
+                  max(Arith::fdiv(y.ub(), z.lb()), Arith::fdiv(y.ub(), z.ub()))));
 }
 
-template<class VT>
-CUDA INLINE constexpr void zmax(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.max(y, z);
-  y.max_back(x, z);
-  z.max_back(x, y);
+// Propagator of the floor division `x = y fdiv z`.
+// It is the strongest/best propagator for floor division.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+template<class VT, class Arith>
+CUDA constexpr void zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive.
+  zfdiv_zpos(x, y, z);
+  // CASE 2: z is negative: floor(y/z) = floor((-y)/(-z)).
+  y2.neg();
+  z2.neg();
+  zfdiv_zpos(x2, y2, z2);
+  y2.neg();
+  z2.neg();
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
 }
 
-template<class VT>
-CUDA INLINE constexpr void zreq(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.meet(ZInterval<VT>(VT{0}, VT{1}));
-  x.req(y, z);
-  y.req_back(x, z);
-  z.req_back(x, y);
+// Propagator of the ceiling division `x = y cdiv z`.
+// It is the strongest/best propagator for ceiling division.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+template<class VT, class Arith>
+CUDA constexpr void zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive: ceil(y/z) = -floor((-y)/z).
+  x.neg();
+  y.neg();
+  zfdiv_zpos(x, y, z);
+  x.neg();
+  y.neg();
+  // CASE 2: z is negative: ceil(y/z) = -floor(y/(-z)).
+  x2.neg();
+  z2.neg();
+  zfdiv_zpos(x2, y2, z2);
+  x2.neg();
+  z2.neg();
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
 }
 
-template<class VT>
-CUDA INLINE constexpr void zrleq(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
-  x.meet(ZInterval<VT>(VT{0}, VT{1}));
-  x.rleq(y, z);
-  y.rleq_lback(x, z);
-  z.rleq_rback(x, y);
+// Propagator of the Euclidean division `x = y ediv z`.
+// It is the strongest/best propagator for Euclidean division.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+template<class VT, class Arith>
+CUDA constexpr void zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive: Euclidean division is the floor division.
+  zfdiv_zpos(x, y, z);
+  // CASE 2: z is negative: Euclidean division is the ceiling division, ceil(y/z) = -floor(y/(-z)).
+  x2.neg();
+  z2.neg();
+  zfdiv_zpos(x2, y2, z2);
+  x2.neg();
+  z2.neg();
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
+}
+
+// Propagator of the truncated division `x = y tdiv z` with `z >= 0`.
+// It is the strongest/best propagator for truncated division with positive denominator.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 2).
+template<class VT, class Arith>
+CUDA INLINE constexpr void ztdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  using battery::min;
+  using battery::max;
+  z.lb().meet(VT{1});
+  if(z.is_bot()) { return; }
+
+  if(x.lb() > VT{0}) { z.ub().meet(Arith::fdiv(y.ub(), x.lb())); } // x.lb * z <= y.ub
+  else { z.lb().meet(Arith::clamp_lb(Arith::inc(Arith::fdiv(y.ub(), Arith::dec(x.lb()))))); } // (x.lb - 1) * z <= y.ub - 1
+  if(x.ub() >= VT{0}) { z.lb().meet(Arith::clamp_lb(Arith::inc(Arith::fdiv(y.lb(), Arith::inc(x.ub()))))); } // (x.ub + 1) * z >= y.lb + 1
+  else { z.ub().meet(Arith::fdiv(y.lb(), x.ub())); } // x.ub * z >= y.lb
+  if(z.is_bot()) { return; }
+
+  // Y: hull of [tymin(x.lb, z), tymax(x.ub, z)] over the narrowed z.
+  if(x.lb() > VT{0}) {
+    y.lb().meet(Arith::clamp_lb(min(Arith::mul(x.lb(), z.lb()), Arith::mul(x.lb(), z.ub()))));
+  }
+  else { // x.lb <= 0: (x.lb - 1) * z + 1 computed as x.lb * z - (z - 1)
+    y.lb().meet(min(Arith::sub(Arith::mul(x.lb(), z.lb()), Arith::dec(z.lb())),
+                    Arith::sub(Arith::mul(x.lb(), z.ub()), Arith::dec(z.ub()))));
+  }
+
+  if(x.ub() < VT{0}) {
+    y.ub().meet(Arith::clamp_ub(max(Arith::mul(x.ub(), z.lb()), Arith::mul(x.ub(), z.ub()))));
+  }
+  else {  // (x.ub + 1) * z - 1 computed as x.ub * z + (z - 1)
+    y.ub().meet(max(Arith::add(Arith::mul(x.ub(), z.lb()), Arith::dec(z.lb())),
+                    Arith::add(Arith::mul(x.ub(), z.ub()), Arith::dec(z.ub()))));
+  }
+  if(y.is_bot()) { return; }
+
+  // X: 4-corner hull of tdiv(y, z).
+  x.lb().meet(min(min(Arith::tdiv(y.lb(), z.lb()), Arith::tdiv(y.lb(), z.ub())),
+                  min(Arith::tdiv(y.ub(), z.lb()), Arith::tdiv(y.ub(), z.ub()))));
+  x.ub().meet(max(max(Arith::tdiv(y.lb(), z.lb()), Arith::tdiv(y.lb(), z.ub())),
+                  max(Arith::tdiv(y.ub(), z.lb()), Arith::tdiv(y.ub(), z.ub()))));
+}
+
+// Propagator of the truncated division `x = y tdiv z`.
+// It is the strongest/best propagator for truncated division.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 2).
+template<class VT, class Arith>
+CUDA constexpr void ztdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive.
+  ztdiv_zpos(x, y, z);
+  // CASE 2: z is negative: trunc(y/z) = -trunc(y/(-z)).
+  x2.neg();
+  z2.neg();
+  ztdiv_zpos(x2, y2, z2);
+  x2.neg();
+  z2.neg();
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
+}
+
+namespace research {
+
+template<class VT, class Arith>
+CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  // y >= 0 slice: trunc(y, z) = floor(y, z).
+  ZInterval<VT, Arith> xp(x), yp(y), zp(z);
+  yp.lb().meet(VT{0});
+  if(!yp.is_bot()) { zfdiv_zpos(xp, yp, zp); }
+  // y < 0 slice: trunc(y, z) = ceil(y, z) = -floor(-y, z).
+  ZInterval<VT, Arith> xn(x), yn(y), zn(z);
+  yn.ub().meet(VT{-1});
+  if(!yn.is_bot()) {
+    xn.neg();
+    yn.neg();
+    zfdiv_zpos(xn, yn, zn);
+    xn.neg();
+    yn.neg();
+  }
+  // Join the two y-slices (a bot slice contributes nothing).
+  bool botp = xp.is_bot() || yp.is_bot() || zp.is_bot();
+  bool botn = xn.is_bot() || yn.is_bot() || zn.is_bot();
+  if(botp && botn) { x.meet_bot(); y.meet_bot(); z.meet_bot(); }
+  else if(botp) { x = xn; y = yn; z = zn; }
+  else if(botn) { x = xp; y = yp; z = zp; }
+  else {
+    x = xp; y = yp; z = zp;
+    x.join(xn);
+    y.join(yn);
+    z.join(zn);
+  }
+}
+
+// For research-purpose only, use the more efficient `ztdiv` instead.
+// This function implements truncated division using fdiv_pos, and it needs 3 joins, instead of 1 join for `ztdiv`.
+// This propagator is presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+template<class VT, class Arith>
+CUDA constexpr void ztdiv_with_fdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: `z` is positive, `z` is made positive by the semantics of the propagator `zfdiv_zpos`.
+  // Quadrant 1 y=[0,oo], z=[1,oo]
+  // Quadrant 3 y=[-oo, 0], z=[1,oo]
+  ztdiv_pos_f(x, y, z);
+  // CASE 2: z is negative: trunc(y/z) = -trunc(y/(-z)).
+  // Quadrant 2 y=[0,oo], z=[-oo, -1]
+  // Quadrant 4 y=[-oo, 0], z=[-oo, -1]
+  x2.neg();
+  z2.neg();
+  ztdiv_pos_f(x2, y2, z2);
+  x2.neg();
+  z2.neg();
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
+}
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr void zmin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.min_nobot(y, z);
+  if(x.is_bot()) { return; }
+  y.min_back_nobot(x, z);
+  if(y.is_bot()) { return; }
+  z.min_back_nobot(x, y);
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr void zmax(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.max_nobot(y, z);
+  if(x.is_bot()) { return; }
+  y.max_back_nobot(x, z);
+  if(y.is_bot()) { return; }
+  z.max_back_nobot(x, y);
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr void zreq(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  x.lb().meet(VT{0});
+  x.ub().meet(VT{1});
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.req_nobot(y, z);
+  if(x.is_bot()) { return; }
+  y.req_back_nobot(x, z);
+  if(y.is_bot()) { return; }
+  z.req_back_nobot(x, y);
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr void zrleq(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  x.lb().meet(VT{0});
+  x.ub().meet(VT{1});
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.rleq_nobot(y, z);
+  if(x.is_bot()) { return; }
+  y.rleq_lback_nobot(x, z);
+  if(y.is_bot()) { return; }
+  z.rleq_rback_nobot(x, y);
 }
 
 } // namespace tell
 
 namespace ask {
 
-template<class VT>
-CUDA INLINE constexpr bool zadd(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zadd(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
-    (x.is_singleton() && y.is_singleton() && z.is_singleton() && x.lb() == y.lb() + z.lb());
+    (x.is_singleton() && y.is_singleton() && z.is_singleton() && x.lb() == Arith::add(y.lb(), z.lb()));
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zsub(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zsub(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return zadd(y, x, z);
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zmul(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.is_singleton() &&
-      ((y.is_singleton() && z.is_singleton() && x.lb() == y.lb() * z.lb()) ||
+      ((y.is_singleton() && z.is_singleton() && x.lb() == Arith::mul(y.lb(), z.lb())) ||
       (x.lb() == VT{0} && (y.is_singleton(0) || z.is_singleton(0)))));
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zfdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
             ((z.is_singleton() && x.lb() == battery::fdiv<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 / z (for any z != 0).
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zcdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
             ((z.is_singleton() && x.lb() == battery::cdiv<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 / z (for any z != 0).
 }
 
-template<class VT>
-CUDA INLINE constexpr bool ztdiv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool ztdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
             ((z.is_singleton() && x.lb() == battery::tdiv<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 / z (for any z != 0).
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zediv(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
             ((z.is_singleton() && x.lb() == battery::ediv<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 / z (for any z != 0).
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zmin(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zmin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.lb() == y.ub() && x.ub() == y.lb() && y.ub() <= z.lb()) ||
     (x.lb() == z.ub() && x.ub() == z.lb() && z.ub() <= y.lb());
 }
 
-template<class VT>
-CUDA INLINE constexpr bool zmax(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zmax(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.lb() == y.ub() && x.ub() == y.lb() && y.lb() >= z.ub()) ||
     (x.lb() == z.ub() && x.ub() == z.lb() && z.lb() >= y.ub());
 }
 
 // precondition: x <= [0,1]
-template<class VT>
-CUDA INLINE constexpr bool zreq(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zreq(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.lb() == VT{1} && y.ub() == z.lb() && y.lb() == z.ub()) ||
     (x.ub() == VT{0} && (y.ub() < z.lb() || y.lb() > z.ub()));
 }
 
 // precondition: x <= [0,1]
-template<class VT>
-CUDA INLINE constexpr bool zrleq(ZInterval<VT>& x, ZInterval<VT>& y, ZInterval<VT>& z) {
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zrleq(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
     (x.lb() == VT{1} && y.ub() <= z.lb()) ||
     (x.ub() == VT{0} && y.lb() > z.ub());
 }
 
 } // namespace ask
+
 } // namespace lala
 
 #endif

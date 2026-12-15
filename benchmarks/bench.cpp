@@ -18,7 +18,7 @@
 #include "lala/finterval.hpp"
 #include "lala/zf_bridge.hpp"
 
-enum Sig { ADD, SUB, MULDIV, MUL, TDIV, FDIV, CDIV, EDIV, MIN, MAX, RLEQ, REQ };
+enum Sig { ADD, SUB, MULDIV, MUL, TDIV, TDIV_SIMPL, FDIV, CDIV, EDIV, MIN, MAX, RLEQ, REQ };
 
 using namespace lala;
 
@@ -29,6 +29,7 @@ value_t op(value_t a, Sig op, value_t b) {
     case SUB: return a - b;
     case MULDIV:
     case MUL: return a * b;
+    case TDIV_SIMPL:
     case TDIV: return battery::tdiv(a, b);
     case CDIV: return battery::cdiv(a, b);
     case FDIV: return battery::fdiv(a, b);
@@ -60,7 +61,7 @@ size_t gfp(Itv& x2, Itv& y2, Itv& z2, Prop p) {
 /* CONCRETE PROPAGATION. */
 
 bool is_div(Sig sig) {
-  return sig == TDIV || sig == CDIV || sig == FDIV || sig == EDIV;
+  return sig == TDIV || sig == TDIV_SIMPL || sig == CDIV || sig == FDIV || sig == EDIV;
 }
 
 template <class Itv>
@@ -227,9 +228,9 @@ int propagate(Sig sig, Itv x, Itv y, Itv z,
       stats.not_best[1] += cy != y ? 1 : 0;
       stats.not_best[2] += cz != z ? 1 : 0;
       if(cx != x || cy != y || cz != z) {
-        // Check completeness on singleton
+        // Check "best on assignment" property.
         if(x.is_singleton() && y.is_singleton() && z.is_singleton()) {
-          std::cout << "Incomplete propagator on singleton for x=" << x2 << " y=" << y2 << " z=" << z2 << std::endl;
+          std::cout << "Incomplete propagator on assignment for x=" << x2 << " y=" << y2 << " z=" << z2 << std::endl;
           std::cout << "\tConcrete x=" << cx << " y=" << cy << " z=" << cz << std::endl;
           std::cout << "\tAbstract x=" << x << " y=" << y << " z=" << z << std::endl;
           exit(1);
@@ -273,6 +274,7 @@ const char* sig_to_string(Sig sig) {
     case FDIV: return "FDIV";
     case CDIV: return "CDIV";
     case TDIV: return "TDIV";
+    case TDIV_SIMPL: return "TDIV_SIMPL";
     case EDIV: return "EDIV";
     case MIN: return "MIN";
     case MAX: return "MAX";
@@ -350,6 +352,7 @@ int wrap_propagate(PropKind prop_kind, Sig sig, Itv x, Itv y, Itv z,
 template <class Itv>
 void benchmark(const char* itv_name, bool csv) {
   using value_type = typename Itv::value_type;
+  using arith_type = typename Itv::arithmetic_type;
 
   // Statistics fake;
   // propagate(FDIV, Itv(-2,-1), Itv(0,1), Itv(-2,-2), fake,
@@ -362,17 +365,18 @@ void benchmark(const char* itv_name, bool csv) {
   std::vector<std::tuple<Sig, PropKind>> prop_kinds = {
     // {ADD, P},
     // {SUB, P},
-    // {MUL, FP},
-    // {MUL, FDP},
-    // {MULDIV, FP},
+    {MUL, FP},
+    {MULDIV, FP},
     // {TDIV, FP},
+    // {FDIV, FP},
+    // {CDIV, FP},
+    // {EDIV, FP},
     // {TDIV, FDP},
     {FDIV, P},
-    // {FDIV, FDP},
-    // {CDIV, FP},
-    // {CDIV, FDP},
-    // {EDIV, FP},
-    // {EDIV, FDP},
+    {CDIV, P},
+    {TDIV, P},
+    {TDIV_SIMPL, P},
+    {EDIV, P},
     // {FDIV, DP},
     // {FDIV, DP},
     // {CDIV, DP},
@@ -392,7 +396,7 @@ void benchmark(const char* itv_name, bool csv) {
     int64_t concrete_propag_ns = 0;
     // int max = 40;
     // for(int bound = 0; bound <= max; ++bound) {
-    if(true) { int bound = 10;
+    if(true) { int bound = 20;
       Itv x = Itv(-bound, bound);
       Itv y = Itv(-bound, bound);
       Itv z = Itv(-bound, bound);
@@ -400,7 +404,7 @@ void benchmark(const char* itv_name, bool csv) {
       int xub = static_cast<int>(x.ub());
       int yub = static_cast<int>(y.ub());
 
-      // #pragma omp parallel for collapse(4) schedule(dynamic)
+      #pragma omp parallel for collapse(4) schedule(dynamic)
       for(int xl = x.lb(); xl <= xub; ++xl) {
       for(int xu = x.lb(); xu <= xub; ++xu) {
       for(int yl = y.lb(); yl <= yub; ++yl) {
@@ -416,51 +420,45 @@ void benchmark(const char* itv_name, bool csv) {
         int r = 0;
         switch(sig) {
           case ADD: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zadd<FInterval<double>, value_type> : tell::zadd<value_type>,
-            boundr ? boundr::ask::zadd<FInterval<double>, value_type> : ask::zadd<value_type>);
+            boundr ? boundr::tell::zadd<FInterval<double>, value_type, arith_type> : tell::zadd<value_type, arith_type>,
+            boundr ? boundr::ask::zadd<FInterval<double>, value_type, arith_type> : ask::zadd<value_type, arith_type>);
             break;
           case SUB: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zsub<FInterval<double>, value_type> : tell::zsub<value_type>,
-            boundr ? boundr::ask::zsub<FInterval<double>, value_type> : ask::zsub<value_type>); break;
+            boundr ? boundr::tell::zsub<FInterval<double>, value_type, arith_type> : tell::zsub<value_type, arith_type>,
+            boundr ? boundr::ask::zsub<FInterval<double>, value_type, arith_type> : ask::zsub<value_type, arith_type>); break;
           case MUL: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zmul<FInterval<double>, value_type> : tell::zmul<value_type>,
-            boundr ? boundr::ask::zmul<FInterval<double>, value_type> : ask::zmul<value_type>); break;
+            boundr ? boundr::tell::zmul<FInterval<double>, value_type, arith_type> : tell::zmul<value_type, arith_type>,
+            boundr ? boundr::ask::zmul<FInterval<double>, value_type, arith_type> : ask::zmul<value_type, arith_type>); break;
           case MULDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            [](auto& x, auto& y, auto& z) {
-              if(!x.contains(0) || !z.contains(0)) {
-                tell::zfdiv<value_type>(y, x, z);
-                tell::zcdiv<value_type>(y, x, z);
-              }
-              if(!x.contains(0) || !y.contains(0)) {
-                tell::zfdiv<value_type>(z, x, y);
-                tell::zcdiv<value_type>(z, x, y);
-              }
-            },
-            ask::zmul<value_type>); break;
+            boundr ? boundr::tell::zmul<FInterval<double>, value_type, arith_type> : tell::zmul_precise<value_type, arith_type>,
+            boundr ? boundr::ask::zmul<FInterval<double>, value_type, arith_type> : ask::zmul<value_type, arith_type>); break;
           case FDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zfdiv<FInterval<double>, value_type> : tell::zfdiv_fast<value_type>,
-            ask::zfdiv<value_type>); break;
+            boundr ? boundr::tell::zfdiv<FInterval<double>, value_type, arith_type> : tell::zfdiv<value_type, arith_type>,
+            ask::zfdiv<value_type, arith_type>); break;
           case CDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zcdiv<FInterval<double>, value_type> : tell::zcdiv_fast<value_type>,
-            ask::zcdiv<value_type>); break;
+            boundr ? boundr::tell::zcdiv<FInterval<double>, value_type, arith_type> : tell::zcdiv<value_type, arith_type>,
+            ask::zcdiv<value_type, arith_type>); break;
           case TDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::ztdiv<FInterval<double>, value_type> : tell::ztdiv_fast<value_type>,
-            ask::ztdiv<value_type>); break;
+            boundr ? boundr::tell::ztdiv<FInterval<double>, value_type, arith_type> : tell::research::ztdiv_with_fdiv<value_type, arith_type>,
+            ask::ztdiv<value_type, arith_type>); break;
+          case TDIV_SIMPL: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
+            boundr ? boundr::tell::ztdiv<FInterval<double>, value_type, arith_type> : tell::ztdiv<value_type, arith_type>,
+            ask::ztdiv<value_type, arith_type>); break;
           case EDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zediv<FInterval<double>, value_type> : tell::zediv_fast<value_type>,
-            ask::zediv<value_type>); break;
+            boundr ? boundr::tell::zediv<FInterval<double>, value_type, arith_type> : tell::zediv<value_type, arith_type>,
+            ask::zediv<value_type, arith_type>); break;
           case MIN: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zmin<FInterval<double>, value_type> : tell::zmin<value_type>,
-            boundr ? boundr::ask::zmin<FInterval<double>, value_type> : ask::zmin<value_type>); break;
+            boundr ? boundr::tell::zmin<FInterval<double>, value_type, arith_type> : tell::zmin<value_type, arith_type>,
+            boundr ? boundr::ask::zmin<FInterval<double>, value_type, arith_type> : ask::zmin<value_type, arith_type>); break;
           case MAX: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zmax<FInterval<double>, value_type> : tell::zmax<value_type>,
-            boundr ? boundr::ask::zmax<FInterval<double>, value_type> : ask::zmax<value_type>); break;
+            boundr ? boundr::tell::zmax<FInterval<double>, value_type, arith_type> : tell::zmax<value_type, arith_type>,
+            boundr ? boundr::ask::zmax<FInterval<double>, value_type, arith_type> : ask::zmax<value_type, arith_type>); break;
           case REQ: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zreq<FInterval<double>, value_type> : tell::zreq<value_type>,
-            boundr ? boundr::ask::zreq<FInterval<double>, value_type> : ask::zreq<value_type>); break;
+            boundr ? boundr::tell::zreq<FInterval<double>, value_type, arith_type> : tell::zreq<value_type, arith_type>,
+            boundr ? boundr::ask::zreq<FInterval<double>, value_type, arith_type> : ask::zreq<value_type, arith_type>); break;
           case RLEQ: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::zrleq<FInterval<double>, value_type> : tell::zrleq<value_type>,
-            boundr ? boundr::ask::zrleq<FInterval<double>, value_type> : ask::zrleq<value_type>); break;
+            boundr ? boundr::tell::zrleq<FInterval<double>, value_type, arith_type> : tell::zrleq<value_type, arith_type>,
+            boundr ? boundr::ask::zrleq<FInterval<double>, value_type, arith_type> : ask::zrleq<value_type, arith_type>); break;
           default: printf("ERROR!\n"); exit(1);
         }
         #pragma omp atomic
@@ -483,7 +481,7 @@ void benchmark(const char* itv_name, bool csv) {
       }
       else {
         printf("%s %s (%s): ", itv_name, sig_to_string(sig), prop_kind_to_string(prop_kind));
-        printf("Sound and complete on singleton.\n");
+        printf("Sound and best on assignment.\n");
         printf("Not the best on %zu examples for %zu tested (%.2f%%).\n", not_best, total, 100.0 * (double(not_best) / double(total)));
         printf("The best on %zu examples for %zu tested (%.2f%%).\n", total-not_best, total, 100.0 * (double(total-not_best) / double(total)));
         stats.print(total);
@@ -586,6 +584,7 @@ Itv random_divisor_interval(URNG& rng, int min_v = -RANGEITV, int max_v = RANGEI
 template <class Itv>
 void benchmark_random_division(const char* itv_name, bool csv, size_t samples = 1000, uint64_t seed = 0) {
   using value_type = typename Itv::value_type;
+  using arith_type = typename Itv::arithmetic_type;
 
   std::vector<std::tuple<Sig, PropKind>> prop_kinds = {
     // {FDIV, P},
@@ -623,23 +622,23 @@ void benchmark_random_division(const char* itv_name, bool csv, size_t samples = 
         switch(sig) {
           case MUL:
             r = wrap_propagate(prop_kind, sig, a, b, c,
-              stats_list[tid], tell::zmul<value_type>, ask::zmul<value_type>);
+              stats_list[tid], tell::zmul<value_type, arith_type>, ask::zmul<value_type, arith_type>);
             break;
           case FDIV:
             r = wrap_propagate(prop_kind, sig, a, b, c,
-              stats_list[tid], tell::zfdiv<value_type>, ask::zfdiv<value_type>);
+              stats_list[tid], tell::zfdiv<value_type, arith_type>, ask::zfdiv<value_type, arith_type>);
             break;
           case CDIV:
             r = wrap_propagate(prop_kind, sig, a, b, c,
-              stats_list[tid], tell::zcdiv<value_type>, ask::zcdiv<value_type>);
+              stats_list[tid], tell::zcdiv<value_type, arith_type>, ask::zcdiv<value_type, arith_type>);
             break;
           case TDIV: r = wrap_propagate(prop_kind, sig, a, b, c, stats_list[omp_get_thread_num()],
-            boundr ? boundr::tell::ztdiv<FInterval<double>, value_type> : tell::ztdiv<value_type>,
-            ask::ztdiv<value_type>); break;
+            boundr ? boundr::tell::ztdiv<FInterval<double>, value_type> : tell::ztdiv<value_type, arith_type>,
+            ask::ztdiv<value_type, arith_type>); break;
             break;
           case EDIV:
             r = wrap_propagate(prop_kind, sig, a, b, c,
-              stats_list[tid], tell::zediv<value_type>, ask::zediv<value_type>);
+              stats_list[tid], tell::zediv<value_type, arith_type>, ask::zediv<value_type, arith_type>);
             break;
           default:
             printf("ERROR!\n");
@@ -693,12 +692,12 @@ int main(int argc, char** argv) {
   if(csv) {
     printf("abstract_domain,operation,propagator,width,total,not_best,not_best_percentage,best,best_percentage,concrete_time_ms,abstract_time_ms,bottom_propagations,bottom_propagations_percent,bottom_concrete_propagations,bottom_concrete_propagations_percent,idempotent_propagations,idempotent_propagations_percent,incomplete_ask,incomplete_ask_percent,fixpoint_iterations_dict\n");
   }
-  // benchmark_random_division<ZInterval<long long>>("ZInterval<long long>", csv);
-  benchmark<ZInterval<int>>("ZInterval<int>", csv);
-  // benchmark<ZInterval<long long>>("ZInterval<long long>", csv);
-  // benchmark<ZInterval<float>>("ZInterval<float>", csv);
-  // benchmark<ZInterval<double>>("ZInterval<double>", csv);
+  // benchmark_random_division<ZInterval<long long, BoundedArithmetic<long long>>>("ZInterval<long long>", csv);
+  benchmark<ZInterval<int, BoundedArithmetic<int>>>("ZInterval<int>", csv);
+  // benchmark<ZInterval<long long, BoundedArithmetic<long long>>>("ZInterval<long long>", csv);
+  // benchmark<ZInterval<float, BoundedArithmetic<float>>>("ZInterval<float>", csv);
+  // benchmark<ZInterval<double, BoundedArithmetic<double>>>("ZInterval<double>", csv);
   return 0;
 }
 
-// g++ -std=c++23 -O3 -march=native -fopenmp -I ../include/ -I ../../cuda-battery/include/ bench.cpp
+// g++ -std=c++26 -O3 -march=native -fopenmp -I ../include/ -I ../../cuda-battery/include/ bench.cpp

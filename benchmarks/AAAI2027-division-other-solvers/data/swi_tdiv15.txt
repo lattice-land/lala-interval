@@ -1,0 +1,1 @@
+Sound and complete on singleton. Not the best on 73249703 examples for 122023936 tested.

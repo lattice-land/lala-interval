@@ -90,14 +90,14 @@ In the following, we let `x,y,z` be integer intervals of type `ZInterval`.
 | Addition  | $x = y + z$ | `x.add(y,z)`  | `y.sub(x,z)` | `z.sub(x,y)` |
 | Subtraction  | $x = y - z$ | `x.sub(y,z)`  | `y.add(x,z)` | `z.sub(y,x)` |
 | Multiplication | $x = y * z$ | `x.mul(y, z)` | `y.mul_back(x,z)` | `z.mul_back(x,y)` |
-| Floor division | $x = \textnormal{fdiv}(y,z)$ | `x.fdiv(y, z)`[^1] | `y.fdiv_num(x, z)`[^1] | `z.fdiv_den(x,y)` |
-| Ceiling division | $x = \textnormal{cdiv}(y,z)$ | `x.cdiv(y, z)`[^1] | `y.cdiv_num(x, z)`[^1] | `z.cdiv_den(x,y)` |
-| Truncated division | $x = \textnormal{tdiv}(y,z)$ | `x.tdiv(y, z)`[^1] | `y.tdiv_num(x, z)`[^1] | `z.tdiv_den(x,y)` |
-| Euclidean division | $x = \textnormal{ediv}(y,z)$ | `x.ediv(y, z)`[^1] | `y.ediv_num(x, z)`[^1] | `z.ediv_den(x,y)` |
+| Floor division | $x = \textnormal{fdiv}(y,z)$ | `x.fdiv(y, z)` | `y.fdiv_num(x, z)` | `z.fdiv_den(x,y)` |
+| Ceiling division | $x = \textnormal{cdiv}(y,z)$ | `x.cdiv(y, z)` | `y.cdiv_num(x, z)` | `z.cdiv_den(x,y)` |
+| Truncated division | $x = \textnormal{tdiv}(y,z)$ | `x.tdiv(y, z)` | `y.tdiv_num(x, z)` | `z.tdiv_den(x,y)` |
+| Euclidean division | $x = \textnormal{ediv}(y,z)$ | `x.ediv(y, z)` | `y.ediv_num(x, z)` | `z.ediv_den(x,y)` |
 | Maximum | $x = \textnormal{max}(y, z)$ | `x.max(y, z)` | `y.max_back(x,z)` | `z.max_back(x,y)` |
 | Minimum | $x = \textnormal{min}(y, z)$ | `x.min(y, z)` | `y.min_back(x,z)` | `z.min_back(x,y)` |
-| Reified Equality | $x = (y = z)$ | `x.req(y, z)`[^2] | `y.req_back(x,z)`[^2] | `z.req_back(x,y)`[^2] |
-| Reified Inequality | $x = (y \leq z)$ | `x.rleq(y, z)`[^2] | `y.rleq_lback(x,z)`[^2] | `z.rleq_rback(x,y)`[^2] |
+| Reified Equality | $x = (y = z)$ | `x.req(y, z)`[^1] | `y.req_back(x,z)`[^1] | `z.req_back(x,y)`[^1] |
+| Reified Inequality | $x = (y \leq z)$ | `x.rleq(y, z)`[^1] | `y.rleq_lback(x,z)`[^1] | `z.rleq_rback(x,y)`[^1] |
 
 #### Semantics of Division Operators
 
@@ -128,8 +128,7 @@ x = \textnormal{ediv}(y,z) \Leftrightarrow
     \end{cases}
 ```
 
-[^1]: Precondition: the lower and upper bounds of the denominator `z` must be different from zero.
-[^2]: Precondition: the domain of `x` must be included in `[0,1]`.
+[^1]: Precondition: the domain of `x` must be included in `[0,1]`.
 
 ### FInterval: Abstract Operations
 
@@ -165,18 +164,16 @@ Let `x,y,z` be integer intervals of type `ZInterval`.
 | $x = y + z$ | `tell::zadd(x, y, z)` | Yes |
 | $x = y - z$ | `tell::zsub(x, y, z)` | Yes |
 | $x = y * z$ | `tell::zmul(x, y, z)` | No |
-| $x = \textnormal{fdiv}(y, z)$ | `tell::zfdiv(x, y, z)` | Yes[^3] |
-| $x = \textnormal{cdiv}(y, z)$ | `tell::zcdiv(x, y, z)` | Yes[^3] |
-| $x = \textnormal{tdiv}(y, z)$ | `tell::ztdiv(x, y, z)` | Yes[^3] |
-| $x = \textnormal{ediv}(y, z)$ | `tell::zediv(x, y, z)` | Yes[^3] |
+| $x = \textnormal{fdiv}(y, z)$ | `tell::zfdiv(x, y, z)` | Yes |
+| $x = \textnormal{cdiv}(y, z)$ | `tell::zcdiv(x, y, z)` | Yes |
+| $x = \textnormal{tdiv}(y, z)$ | `tell::ztdiv(x, y, z)` | Yes |
+| $x = \textnormal{ediv}(y, z)$ | `tell::zediv(x, y, z)` | Yes |
 | $x = \textnormal{max}(y, z)$ | `tell::zmax(x, y, z)` | Yes |
 | $x = \textnormal{min}(y, z)$ | `tell::zmin(x, y, z)` | Yes |
 | $x = (y = z)$ | `tell::zreq(x, y, z)` | Yes |
 | $x = (y \leq z)$ | `tell::zrleq(x, y, z)` | Yes |
 
 **Propagators enforcing Bound(R) consistency**: They are available under the namespace `boundr::tell` with the same names as above. They are less precise than the propagators above and are mainly available for research purposes and for testing propagators on `FInterval`.
-
-[^3]: This is currently a conjecture from experimental results. Faster but less precise propagators, postfixed by `_fast` (e.g. `tell::fdiv_fast`) are also available: they do not perform a `splitjoin` operation on `z`.
 
 ### Entailment Tests on ZInterval
 
