@@ -39,3 +39,39 @@ TEST(ZITVTest, LatticeOperation) {
 }
 
 
+
+using ztv = lala::ZInterval<int>;
+
+template <class Prop>
+void expect_mod(Prop prop, ztv x, ztv y, ztv z, ztv ex, ztv ey, ztv ez) {
+  prop(x, y, z);
+  EXPECT_EQ(x, ex);
+  EXPECT_EQ(y, ey);
+  EXPECT_EQ(z, ez);
+}
+
+TEST(ZITVTest, Modulus) {
+  using namespace lala::tell;
+  const ztv top = ztv::top();
+  // Constant modulus: the remainder is in [0, z-1], and `y` is moved to the closest values with a supported remainder.
+  expect_mod(zfmod<int, lala::InfinityArithmetic<int>>, top, ztv(0, 10), ztv(3), ztv(0, 2), ztv(0, 10), ztv(3));
+  expect_mod(zfmod<int, lala::InfinityArithmetic<int>>, ztv(2), ztv(0, 10), ztv(3), ztv(2), ztv(2, 8), ztv(3));
+  {
+    ztv x(2), y(3, 4), z(3); // 3 mod 3 = 0 and 4 mod 3 = 1.
+    zfmod(x, y, z);
+    EXPECT_TRUE(x.is_bot() || y.is_bot() || z.is_bot());
+  }
+  expect_mod(zfmod<int, lala::InfinityArithmetic<int>>, top, top, ztv(5), ztv(0, 4), top, ztv(5));
+  expect_mod(zfmod<int, lala::InfinityArithmetic<int>>, top, ztv(0, 10), ztv(-3), ztv(-2, 0), ztv(0, 10), ztv(-3));
+  // Constant quotient: 0 <= y < z implies x = y.
+  expect_mod(zfmod<int, lala::InfinityArithmetic<int>>, ztv(2, 100), ztv(0, 4), ztv(5, 10), ztv(2, 4), ztv(2, 4), ztv(5, 10));
+  // The other moduli on singletons.
+  expect_mod(zcmod<int, lala::InfinityArithmetic<int>>, top, ztv(7), ztv(3), ztv(-2), ztv(7), ztv(3));
+  expect_mod(zemod<int, lala::InfinityArithmetic<int>>, top, ztv(-7), ztv(-3), ztv(2), ztv(-7), ztv(-3));
+  expect_mod(ztmod<int, lala::InfinityArithmetic<int>>, top, ztv(-7), ztv(3), ztv(-1), ztv(-7), ztv(3));
+  expect_mod(ztmod<int, lala::InfinityArithmetic<int>>, top, ztv(-10, 10), ztv(-4, 4), ztv(-3, 3), ztv(-10, 10), ztv(-4, 4));
+  // Finding the divisors of 91 is out of reach of a constant-time propagator, but the result is sound.
+  ztv x(0), y(91), z(2, 9);
+  zfmod(x, y, z);
+  EXPECT_TRUE(z.contains(7));
+}
