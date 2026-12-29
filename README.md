@@ -8,6 +8,10 @@ We aim to be general enough to be reused across fields:
 * [Conflict-free replicated data type](https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type): Provide simple [anonymous state-based CRDTs](https://members.loria.fr/CIgnat/files/replication/Delta-CRDT.pdf) with `LB` and `UB`.
 * [Asynchronous fixpoint iterations](https://web.mit.edu/dimitrib/www/pdc.html): Provide lock-free join and meet operations, compatible with execution on GPU hardware (see [Talbot et al., 2022](https://ojs.aaai.org/index.php/AAAI/article/view/20298)).
 
+This work is described in the following paper:
+
+* F. Guffanti and P. Talbot, Autoformalization of Interval Bound Propagation over Integers, AAAI 2027.
+
 ## Abstract Universes
 
 We propose abstractions of the universe of discourse of integers $\mathbb{Z}$ and real numbers $\mathbb{R}$.
@@ -99,6 +103,8 @@ In the following, we let `x,y,z` be integer intervals of type `ZInterval`.
 | Reified Equality | $x = (y = z)$ | `x.req(y, z)`[^1] | `y.req_back(x,z)`[^1] | `z.req_back(x,y)`[^1] |
 | Reified Inequality | $x = (y \leq z)$ | `x.rleq(y, z)`[^1] | `y.rleq_lback(x,z)`[^1] | `z.rleq_rback(x,y)`[^1] |
 
+[^1]: Precondition: the domain of `x` must be included in `[0,1]`.
+
 #### Semantics of Division Operators
 
 Let $\frac{.}{.}$ be the division over the real numbers, $\lfloor . \rfloor \in \mathbb{R} \to \mathbb{Z}$ be the function rounding downwards a real number, and $\lceil . \rceil \in \mathbb{R} \to \mathbb{Z}$ be the function rounding upwards a real number.
@@ -127,8 +133,6 @@ x = \textnormal{ediv}(y,z) \Leftrightarrow
         \lceil\frac{y}{z}\rceil&\text{if }z< 0
     \end{cases}
 ```
-
-[^1]: Precondition: the domain of `x` must be included in `[0,1]`.
 
 ### FInterval: Abstract Operations
 

@@ -589,6 +589,7 @@ constexpr void zsub(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<
 
 // Standard multiplication propagator adapted from "Apt, K. R.; and Zoeteweij, P. An Analysis of Arithmetic Constraints on Integer Intervals. Constraints 2007."
 // It reaches its fixpoint faster than the propagator of Apt et al., but do not offer additional pruning.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 2).
 template<class VT, class Arith>
 CUDA INLINE constexpr void zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
@@ -602,6 +603,7 @@ CUDA INLINE constexpr void zmul(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y
 }
 
 // This propagator for multiplication `x = y * z` is more precise than `zmul` but more costly as it relies on floor and ceil divisions.
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
 template<class VT, class Arith>
 CUDA constexpr void zmul_precise(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   x.mul(y,z);
@@ -665,7 +667,7 @@ CUDA INLINE constexpr void zfdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
 
 // Propagator of the floor division `x = y fdiv z`.
 // It is the strongest/best propagator for floor division.
-// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.V).
 template<class VT, class Arith>
 CUDA constexpr void zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
@@ -692,7 +694,7 @@ CUDA constexpr void zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
 
 // Propagator of the ceiling division `x = y cdiv z`.
 // It is the strongest/best propagator for ceiling division.
-// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.V).
 template<class VT, class Arith>
 CUDA constexpr void zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
@@ -723,7 +725,7 @@ CUDA constexpr void zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
 
 // Propagator of the Euclidean division `x = y ediv z`.
 // It is the strongest/best propagator for Euclidean division.
-// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.V).
 template<class VT, class Arith>
 CUDA constexpr void zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
@@ -750,7 +752,7 @@ CUDA constexpr void zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
 
 // Propagator of the truncated division `x = y tdiv z` with `z >= 0`.
 // It is the strongest/best propagator for truncated division with positive denominator.
-// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 2).
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 3 in extended version).
 template<class VT, class Arith>
 CUDA INLINE constexpr void ztdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   using battery::min;
@@ -791,7 +793,7 @@ CUDA INLINE constexpr void ztdiv_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Ari
 
 // Propagator of the truncated division `x = y tdiv z`.
 // It is the strongest/best propagator for truncated division.
-// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 2).
+// Presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 3 in extended version).
 template<class VT, class Arith>
 CUDA constexpr void ztdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
@@ -850,7 +852,7 @@ CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y
 
 // For research-purpose only, use the more efficient `ztdiv` instead.
 // This function implements truncated division using fdiv_pos, and it needs 3 joins, instead of 1 join for `ztdiv`.
-// This propagator is presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.VI).
+// This propagator is presented in the paper "Autoformalization of Interval Bound Propagation over Integers", AAAI 2027 (Fig 1.V).
 template<class VT, class Arith>
 CUDA constexpr void ztdiv_with_fdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
