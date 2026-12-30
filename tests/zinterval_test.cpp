@@ -53,7 +53,7 @@ TEST(ZITVTest, Conversion) {
   // The bounds that are not representable are relaxed.
   EXPECT_TRUE(inf32(inf64(-big, big)).is_top());
   EXPECT_EQ(inf32(inf64(big, big)), inf32(INT_MAX - 1, INT_MAX));
-  EXPECT_EQ(inf32(inf64(-big, -big)), inf32(INT_MIN, INT_MIN + 1));
+  EXPECT_EQ(inf32(inf64(-big, -big)), inf32(INT_MIN, -(INT_MAX - 1)));
   EXPECT_EQ(inf32(inf64(5, big)), inf32(5, INT_MAX));
 }
 
@@ -64,4 +64,64 @@ TEST(ZITVTest, Count) {
   EXPECT_EQ(inf32(-2000000000, 2000000000).count().load(), 4000000001u);
   EXPECT_EQ(inf64(-(1LL << 62), 1LL << 62).count().load(), (1ULL << 63) + 1);
   EXPECT_TRUE(inf32::top().count().is_top());
+}
+
+/** The floating-point types represent integers, exactly up to 2^24 (`float`) and 2^53 (`double`). */
+TEST(ZITVTest, FloatingPointConversion) {
+  using inf64 = lala::ZInterval<long long>;
+  using inf32 = lala::ZInterval<int>;
+  using bounded_f = lala::ZInterval<float, lala::BoundedArithmetic<float>>;
+  const long long max_f = (1LL << 24) - 1;
+  const long long max_d = (1LL << 53) - 1;
+  EXPECT_EQ(zitv_d(inf64(-3, 7)), zitv_d(-3, 7));
+  EXPECT_EQ(inf64(zitv_d(-3, 7)), inf64(-3, 7));
+  EXPECT_EQ(bounded_f(inf64(-3, 7)), bounded_f(-3, 7));
+  EXPECT_EQ(inf32(bounded_f(-3, 7)), inf32(-3, 7));
+  EXPECT_EQ(zitv_f(zitv_d(-3, 7)), zitv_f(-3, 7));
+  EXPECT_TRUE(zitv_f(inf64::top()).is_top());
+  EXPECT_TRUE(inf64(zitv_f::top()).is_top());
+  EXPECT_TRUE(zitv_f(inf64::bot()).is_bot());
+  EXPECT_TRUE(inf64(zitv_d::bot()).is_bot());
+  // The limits are preserved, the values above are relaxed.
+  EXPECT_EQ(inf64(zitv_f(inf64(-max_f, max_f))), inf64(-max_f, max_f));
+  EXPECT_EQ(inf64(zitv_d(inf64(-max_d, max_d))), inf64(-max_d, max_d));
+  EXPECT_TRUE(zitv_f(inf64(-max_f - 1, max_f + 1)).is_top());
+  EXPECT_TRUE(zitv_d(inf64(-max_d - 1, max_d + 1)).is_top());
+  EXPECT_EQ(zitv_f(inf64(max_d, max_d)), zitv_f(max_f, zitv_f::ub_type::top()));
+  EXPECT_EQ(zitv_f(inf64(-max_d, -max_d)), zitv_f(zitv_f::lb_type::top(), -max_f));
+  EXPECT_TRUE(inf32(zitv_d(-(double)max_d, (double)max_d)).is_top());
+  EXPECT_EQ(inf32(zitv_d(5, (double)max_d)), inf32(5, INT_MAX));
+  // Values that are finite, but too large to be exact in the source.
+  EXPECT_EQ(inf32(zitv_d(-1e300, 1e300)), inf32::top());
+  EXPECT_EQ(inf64(zitv_d(1e300, 1e300)), inf64(max_d, inf64::ub_type::top()));
+}
+
+template <class Itv>
+void midpoint_count_test() {
+  using VT = typename Itv::value_type;
+  for(int l = -5; l <= 5; ++l) {
+    for(int u = l; u <= 5; ++u) {
+      Itv i{static_cast<VT>(l), static_cast<VT>(u)};
+      EXPECT_EQ(i.midpoint(), static_cast<VT>(battery::fdiv(l + u, 2))) << i;
+      EXPECT_EQ(i.count().load(), static_cast<size_t>(u - l + 1)) << i;
+    }
+  }
+  // The two halves `[l, m]` and `[m+1, u]` are not empty, up to the limits.
+  const VT max = Itv::arithmetic_type::largest();
+  for(int k = 1; k < 20; ++k) {
+    for(const Itv& i : {Itv(max - k - 1, max - k), Itv(max - k, max), Itv(-max, -max + k), Itv(-max, max - k), Itv(-max + k, max)}) {
+      EXPECT_LE(i.lb().load(), i.midpoint()) << i;
+      EXPECT_LT(i.midpoint(), i.ub().load()) << i;
+    }
+  }
+  EXPECT_EQ(Itv(-max, max).count().load(), 2 * static_cast<size_t>(max) + 1);
+}
+
+TEST(ZITVTest, MidpointAndCount) {
+  midpoint_count_test<zitv>();
+  midpoint_count_test<zitv_f>();
+  midpoint_count_test<zitv_d>();
+  midpoint_count_test<lala::ZInterval<long long>>();
+  midpoint_count_test<lala::ZInterval<int, lala::BoundedArithmetic<int>>>();
+  midpoint_count_test<lala::ZInterval<double, lala::BoundedArithmetic<double>>>();
 }

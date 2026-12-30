@@ -74,29 +74,38 @@ public:
    , u(other.u)
   {}
 
-  /** Convert an interval over another integer type or another arithmetic.
+  /** Convert an interval over another type of values or another arithmetic (integer and floating-point types, the latter representing integers).
+   * The infinities and the smallest and largest finite values are given by the arithmetics.
    * The empty interval is mapped to `bot()` and the infinite bounds are mapped to infinite bounds.
    * If the arithmetic has infinities, a finite bound that is not representable is relaxed: the resulting interval contains `other`.
    * \precondition If the arithmetic is bounded, the bounds of `other` must be finite and representable in `value_type`. */
   template <class VT2, class Arith2, class Mem2>
-    requires (std::is_integral_v<VT> && std::is_integral_v<VT2> && !(std::is_same_v<VT, VT2> && std::is_same_v<Arith, Arith2>))
+    requires (!(std::is_same_v<VT, VT2> && std::is_same_v<Arith, Arith2>))
   CUDA constexpr explicit ZInterval(const ZInterval<VT2, Arith2, Mem2>& other)
    : l(lb_type::bot()), u(ub_type::bot())
   {
     if(other.is_bot()) { return; }
-    // The finite values are strictly between the two infinities.
-    constexpr VT max = battery::limits<VT>::inf() - VT{1};
-    constexpr VT min = battery::limits<VT>::neg_inf() + VT{1};
+    // All the finite values, of both arithmetics, are integers representable in `wide`.
+    using wide = long long int;
+    static_assert(sizeof(VT) <= sizeof(wide) && sizeof(VT2) <= sizeof(wide));
+    constexpr wide min = static_cast<wide>(Arith::smallest());
+    constexpr wide max = static_cast<wide>(Arith::largest());
     VT2 l2 = other.l.load();
     VT2 u2 = other.u.load();
-    if constexpr(is_bounded) {
-      assert(!other.l.is_top() && !other.u.is_top());
-      assert(std::cmp_greater_equal(l2, min) && std::cmp_less_equal(u2, max));
+    l = Arith::neg_inf();
+    u = Arith::inf();
+    if(l2 >= Arith2::smallest()) {
+      wide k = static_cast<wide>(battery::min(l2, Arith2::largest()));
+      if(k >= min) { l = static_cast<VT>(battery::min(k, max)); }
     }
-    l = (other.l.is_top() || std::cmp_less(l2, min)) ? battery::limits<VT>::neg_inf()
-      : (std::cmp_greater(l2, max) ? max : static_cast<VT>(l2));
-    u = (other.u.is_top() || std::cmp_greater(u2, max)) ? battery::limits<VT>::inf()
-      : (std::cmp_less(u2, min) ? min : static_cast<VT>(u2));
+    if(u2 <= Arith2::largest()) {
+      wide k = static_cast<wide>(battery::max(u2, Arith2::smallest()));
+      if(k <= max) { u = static_cast<VT>(battery::max(k, min)); }
+    }
+    if constexpr(is_bounded) {
+      assert(!l.is_top() && !u.is_top());
+      assert(static_cast<wide>(l.load()) == static_cast<wide>(l2) && static_cast<wide>(u.load()) == static_cast<wide>(u2));
+    }
   }
 
   constexpr this_type& operator=(const this_type&) = default;
@@ -209,7 +218,7 @@ public:
       if(l.is_top()) return Arith::smallest();
       if(u.is_top()) return Arith::largest();
     }
-    return battery::midpoint(l, u);
+    return Arith::midpoint(l, u);
   }
 
   CUDA INLINE constexpr this_type& neg() {
@@ -225,13 +234,9 @@ public:
   CUDA INLINE UB<size_t> count() const {
     if(is_bot()) { return 0; }
     if(!is_bounded && (l.is_top() || u.is_top())) { return UB<size_t>::top(); }
-    if constexpr(std::is_integral_v<VT>) {
-      // The subtraction is modulo 2^64: it does not overflow, although `u - l` might not be representable in `VT`.
-      return static_cast<size_t>(u.load()) - static_cast<size_t>(l.load()) + size_t{1};
-    }
-    else {
-      return u - l + size_t{1};
-    }
+    // The bounds are integers representable in 64 bits.
+    // The subtraction is modulo 2^64: it does not overflow, although `u - l` might not be representable in `VT`.
+    return static_cast<size_t>(static_cast<long long int>(u.load())) - static_cast<size_t>(static_cast<long long int>(l.load())) + size_t{1};
   }
 
   CUDA INLINE constexpr bool contains(value_type v) {
