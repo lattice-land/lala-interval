@@ -18,7 +18,7 @@
 #include "lala/finterval.hpp"
 #include "lala/zf_bridge.hpp"
 
-enum Sig { ADD, SUB, MULDIV, MUL, TDIV, TDIV_SIMPL, FDIV, CDIV, EDIV, MIN, MAX, RLEQ, REQ };
+enum Sig { ADD, SUB, MULDIV, MUL, TDIV, TDIV_SIMPL, FDIV, CDIV, EDIV, TMOD, FMOD, CMOD, EMOD, MIN, MAX, RLEQ, REQ };
 
 using namespace lala;
 
@@ -34,6 +34,10 @@ value_t op(value_t a, Sig op, value_t b) {
     case CDIV: return battery::cdiv(a, b);
     case FDIV: return battery::fdiv(a, b);
     case EDIV: return battery::ediv(a, b);
+    case TMOD: return battery::tmod(a, b);
+    case FMOD: return battery::fmod(a, b);
+    case CMOD: return battery::cmod(a, b);
+    case EMOD: return battery::emod(a, b);
     case MIN: return battery::min(a, b);
     case MAX: return battery::max(a, b);
     case REQ: return a == b ? 1 : 0;
@@ -61,7 +65,8 @@ size_t gfp(Itv& x2, Itv& y2, Itv& z2, Prop p) {
 /* CONCRETE PROPAGATION. */
 
 bool is_div(Sig sig) {
-  return sig == TDIV || sig == TDIV_SIMPL || sig == CDIV || sig == FDIV || sig == EDIV;
+  return sig == TDIV || sig == TDIV_SIMPL || sig == CDIV || sig == FDIV || sig == EDIV
+      || sig == TMOD || sig == FMOD || sig == CMOD || sig == EMOD;
 }
 
 template <class Itv>
@@ -276,6 +281,10 @@ const char* sig_to_string(Sig sig) {
     case TDIV: return "TDIV";
     case TDIV_SIMPL: return "TDIV_SIMPL";
     case EDIV: return "EDIV";
+    case TMOD: return "TMOD";
+    case FMOD: return "FMOD";
+    case CMOD: return "CMOD";
+    case EMOD: return "EMOD";
     case MIN: return "MIN";
     case MAX: return "MAX";
     case RLEQ: return "RLEQ";
@@ -377,6 +386,10 @@ void benchmark(const char* itv_name, bool csv) {
     {TDIV, P},
     {TDIV_SIMPL, P},
     {EDIV, P},
+    // {TMOD, P},
+    // {FMOD, P},
+    // {CMOD, P},
+    // {EMOD, P},
     // {FDIV, DP},
     // {FDIV, DP},
     // {CDIV, DP},
@@ -447,6 +460,14 @@ void benchmark(const char* itv_name, bool csv) {
           case EDIV: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
             boundr ? boundr::tell::zediv<FInterval<double>, value_type, arith_type> : tell::zediv<value_type, arith_type>,
             ask::zediv<value_type, arith_type>); break;
+          case TMOD: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
+            tell::ztmod<value_type, arith_type>, ask::ztmod<value_type, arith_type>); break;
+          case FMOD: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
+            tell::zfmod<value_type, arith_type>, ask::zfmod<value_type, arith_type>); break;
+          case CMOD: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
+            tell::zcmod<value_type, arith_type>, ask::zcmod<value_type, arith_type>); break;
+          case EMOD: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
+            tell::zemod<value_type, arith_type>, ask::zemod<value_type, arith_type>); break;
           case MIN: r = wrap_propagate(prop_kind, sig, Itv(xl, xu), Itv(yl, yu), Itv(zl, zu), stats_list[omp_get_thread_num()],
             boundr ? boundr::tell::zmin<FInterval<double>, value_type, arith_type> : tell::zmin<value_type, arith_type>,
             boundr ? boundr::ask::zmin<FInterval<double>, value_type, arith_type> : ask::zmin<value_type, arith_type>); break;

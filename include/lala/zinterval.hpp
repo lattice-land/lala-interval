@@ -577,6 +577,24 @@ std::ostream& operator<<(std::ostream &s, const ZInterval<VT, Arith, Mem> &itv) 
 
 namespace tell {
 
+// Join the result of two cases of a propagator, `(x, y, z)` and `(x2, y2, z2)`, into `(x, y, z)`.
+// A case where one of the intervals is empty does not contribute to the join.
+template<class VT, class Arith>
+CUDA INLINE constexpr void join_cases(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z,
+  const ZInterval<VT, Arith>& x2, const ZInterval<VT, Arith>& y2, const ZInterval<VT, Arith>& z2)
+{
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
+}
+
 template <class VT, class Arith, class Prop>
 CUDA void splitjoin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z, ZInterval<VT, Arith>& r, VT a, Prop prop) {
   using battery::min;
@@ -592,11 +610,7 @@ CUDA void splitjoin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<
     r = r2;
     r.lb() = max<VT>(r.lb(), a);
     prop(x, y, z);
-    if(x2.is_bot() || y2.is_bot() || z2.is_bot()) { return; }
-    if(x.is_bot() || y.is_bot() || z.is_bot()) { x = x2; y = y2; z = z2; return; }
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
+    join_cases(x, y, z, x2, y2, z2);
     // prop(x,y,z);
   }
 }
@@ -718,16 +732,7 @@ CUDA constexpr void zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   y2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the ceiling division `x = y cdiv z`.
@@ -749,16 +754,7 @@ CUDA constexpr void zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the Euclidean division `x = y ediv z`.
@@ -776,16 +772,7 @@ CUDA constexpr void zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the truncated division `x = y tdiv z` with `z >= 0`.
@@ -844,16 +831,7 @@ CUDA constexpr void ztdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   ztdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 namespace research {
@@ -861,11 +839,10 @@ namespace research {
 template<class VT, class Arith>
 CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   // y >= 0 slice: trunc(y, z) = floor(y, z).
-  ZInterval<VT, Arith> xp(x), yp(y), zp(z);
-  yp.lb().meet(VT{0});
-  if(!yp.is_bot()) { zfdiv_zpos(xp, yp, zp); }
-  // y < 0 slice: trunc(y, z) = ceil(y, z) = -floor(-y, z).
   ZInterval<VT, Arith> xn(x), yn(y), zn(z);
+  y.lb().meet(VT{0});
+  if(!y.is_bot()) { zfdiv_zpos(x, y, z); }
+  // y < 0 slice: trunc(y, z) = ceil(y, z) = -floor(-y, z).
   yn.ub().meet(VT{-1});
   if(!yn.is_bot()) {
     xn.neg();
@@ -875,17 +852,7 @@ CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y
     yn.neg();
   }
   // Join the two y-slices (a bot slice contributes nothing).
-  bool botp = xp.is_bot() || yp.is_bot() || zp.is_bot();
-  bool botn = xn.is_bot() || yn.is_bot() || zn.is_bot();
-  if(botp && botn) { x.meet_bot(); y.meet_bot(); z.meet_bot(); }
-  else if(botp) { x = xn; y = yn; z = zn; }
-  else if(botn) { x = xp; y = yp; z = zp; }
-  else {
-    x = xp; y = yp; z = zp;
-    x.join(xn);
-    y.join(yn);
-    z.join(zn);
-  }
+  join_cases(x, y, z, xn, yn, zn);
 }
 
 // For research-purpose only, use the more efficient `ztdiv` instead.
@@ -907,17 +874,214 @@ CUDA constexpr void ztdiv_with_fdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith
   ztdiv_pos_f(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
+  join_cases(x, y, z, x2, y2, z2);
+}
+}
+
+// Propagator of the floor modulus `x = y fmod z` with `z >= 1`, that is, `x = y - z * fdiv(y, z)` and `0 <= x < z`.
+// It runs in constant time.
+// It is the best propagator in two cases (except when bounds overflow):
+//   * `z` is a singleton (constant modulus);
+//   * `fdiv(y, z)` takes the same value `q` for all `y` and `z` (e.g., `0 <= y < z`), the constraint is then linear: `y = x + q * z`.
+// Otherwise, it is sound but not the best: computing the best bounds is as hard as finding a divisor of `y` in `z` (e.g., `x = 0`).
+template<class VT, class Arith>
+CUDA constexpr void zfmod_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  using battery::min;
+  using battery::max;
+  auto is_finite = [](VT v) {
+    return !Arith::has_infinities || (v != battery::limits<VT>::inf() && v != battery::limits<VT>::neg_inf());
+  };
+  // 0 <= x < z
+  z.lb().meet(VT{1});
+  x.lb().meet(VT{0});
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  x.ub().meet(Arith::dec(z.ub()));
+  z.lb().meet(Arith::clamp_lb(Arith::inc(x.lb())));
+  if(x.is_bot() || z.is_bot()) { return; }
+
+  // Constant modulus `d`: move the bounds of `y` to the closest values whose remainder is in `x`.
+  if(z.is_singleton()) {
+    VT d = z.lb();
+    VT xl = x.lb();
+    VT xu = x.ub();
+    VT yl = y.lb();
+    VT yu = y.ub();
+    if(is_finite(yl)) {
+      VT r = battery::fmod<VT>(yl, d);
+      // Same period if r <= xu, otherwise the first value of the next period.
+      VT delta = r <= xu ? max(r, xl) - r : Arith::add(Arith::sub(d, r), xl);
+      y.lb().meet(Arith::clamp_lb(Arith::add(yl, delta)));
+    }
+    if(is_finite(yu)) {
+      VT r = battery::fmod<VT>(yu, d);
+      // Same period if r >= xl, otherwise the last value of the previous period.
+      VT delta = r >= xl ? r - min(r, xu) : Arith::add(r, Arith::sub(d, xu));
+      y.ub().meet(Arith::clamp_ub(Arith::sub(yu, delta)));
+    }
+    if(y.is_bot()) { return; }
+    // If `y` spans at least two periods, its bounds have their remainders in `x`, hence `x` is already the best.
   }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
+
+  // Range of the quotient `q = fdiv(y, z)`: it is increasing in `y`, and monotone in `z` (z > 0).
+  VT ql = min(Arith::fdiv(y.lb(), z.lb()), Arith::fdiv(y.lb(), z.ub()));
+  VT qu = max(Arith::fdiv(y.ub(), z.lb()), Arith::fdiv(y.ub(), z.ub()));
+
+  if(ql == qu && is_finite(ql)) {
+    // The constraint is linear: `y = x + q * z` (`0 <= x < z` follows from the constant quotient).
+    // Each projection below is exact over the current intervals, so propagating `z`, then `x` and `y` is the best.
+    VT q = ql;
+    if(q == VT{0}) {
+      x.meet(y);
+      y.meet(x);
+      return;
+    }
+    // Z: q * z = y - x
+    // `lo` and `hi` are clamped: a saturated bound must stay on the sound side (it can then be not the best).
+    VT lo = Arith::clamp_lb(Arith::sub(y.lb(), x.ub()));
+    VT hi = Arith::clamp_ub(Arith::sub(y.ub(), x.lb()));
+    if(q > VT{0}) {
+      z.lb().meet(Arith::clamp_lb(Arith::cdiv(lo, q)));
+      z.ub().meet(Arith::clamp_ub(Arith::fdiv(hi, q)));
+    }
+    else {
+      z.lb().meet(Arith::clamp_lb(Arith::cdiv(hi, q)));
+      z.ub().meet(Arith::clamp_ub(Arith::fdiv(lo, q)));
+    }
+    if(z.is_bot()) { return; }
+    // Every point of the box has the quotient `q`, so for a bound `c` of `z` and a bound `w` of `y`: q * c = w - fmod(w, c).
+    // We use this identity to compute the corners without overflowing intermediate values.
+    // `y` is finite (otherwise `q` is infinite), and `z.lb` is finite; `z.ub` is infinite only if `q < 0`.
+    VT yl = y.lb();
+    VT yu = y.ub();
+    VT zl = z.lb();
+    VT zu = z.ub();
+    // X: x = y - q * z, i.e., [fmod(y.lb, z.ub), fmod(y.ub, z.lb)] if q > 0, and [fmod(y.lb, z.lb), fmod(y.ub, z.ub)] if q < 0.
+    if(q > VT{0}) {
+      x.lb().meet(battery::fmod<VT>(yl, zu));
+      x.ub().meet(battery::fmod<VT>(yu, zl));
+    }
+    else {
+      x.lb().meet(battery::fmod<VT>(yl, zl));
+      if(is_finite(zu)) { x.ub().meet(battery::fmod<VT>(yu, zu)); }
+    }
+    if(x.is_bot()) { return; }
+    // Y: y = x + q * z, i.e., [x.lb + q * z.lb, x.ub + q * z.ub] if q > 0, and [x.lb + q * z.ub, x.ub + q * z.lb] if q < 0.
+    VT cl = q > VT{0} ? zl : zu;
+    VT cu = q > VT{0} ? zu : zl;
+    if(is_finite(cl)) { y.lb().meet(Arith::clamp_lb(Arith::add(yl, VT{x.lb()} - battery::fmod<VT>(yl, cl)))); }
+    y.ub().meet(Arith::clamp_ub(Arith::add(yu, VT{x.ub()} - battery::fmod<VT>(yu, cu))));
+  }
+  else {
+    // Relaxation with the interval of the quotient `q`: y - x = q * z.
+    ZInterval<VT, Arith> q(ql, qu);
+    ZInterval<VT, Arith> ymx = ZInterval<VT, Arith>::top();
+    ymx.sub_nobot(y, x);
+    // Q: q = (y - x) / z, the remainder `x` can rule out some quotients.
+    q.mul_back(ymx, z);
+    if(q.is_bot()) { x.meet_bot(); return; }
+    // Z: z = (y - x) / q
+    z.mul_back(ymx, q);
+    if(z.is_bot()) { return; }
+    // X: x = y - q * z
+    ZInterval<VT, Arith> qz = ZInterval<VT, Arith>::top();
+    qz.mul_nobot(q, z);
+    x.sub_nobot(y, qz);
+    if(x.is_bot()) { return; }
+    // Y: y = x + q * z
+    y.add_nobot(x, qz);
+    if(y.is_bot()) { return; }
+    // x < z
+    z.lb().meet(Arith::clamp_lb(Arith::inc(x.lb())));
+    x.ub().meet(Arith::dec(z.ub()));
   }
 }
+
+// Propagator of the floor modulus `x = y fmod z`, that is, `x = y - z * fdiv(y, z)`.
+// It is the best propagator when `z` is a singleton or when the quotient `fdiv(y, z)` is constant, see `zfmod_zpos`.
+template<class VT, class Arith>
+CUDA constexpr void zfmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive.
+  zfmod_zpos(x, y, z);
+  // CASE 2: z is negative: fmod(y, z) = -fmod(-y, -z).
+  x2.neg();
+  y2.neg();
+  z2.neg();
+  zfmod_zpos(x2, y2, z2);
+  x2.neg();
+  y2.neg();
+  z2.neg();
+  join_cases(x, y, z, x2, y2, z2);
+}
+
+// Propagator of the ceiling modulus `x = y cmod z`, that is, `x = y - z * cdiv(y, z)`.
+// Since cmod(y, z) = fmod(y, -z), it has the same precision as `zfmod`.
+template<class VT, class Arith>
+CUDA constexpr void zcmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive: cmod(y, z) = fmod(y, -z) = -fmod(-y, z).
+  x.neg();
+  y.neg();
+  zfmod_zpos(x, y, z);
+  x.neg();
+  y.neg();
+  // CASE 2: z is negative: cmod(y, z) = fmod(y, -z).
+  z2.neg();
+  zfmod_zpos(x2, y2, z2);
+  z2.neg();
+  join_cases(x, y, z, x2, y2, z2);
+}
+
+// Propagator of the Euclidean modulus `x = y emod z`, that is, `x = y - z * ediv(y, z)` and `0 <= x < |z|`.
+// Since emod(y, z) = fmod(y, |z|), it has the same precision as `zfmod`.
+template<class VT, class Arith>
+CUDA constexpr void zemod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive: emod(y, z) = fmod(y, z).
+  zfmod_zpos(x, y, z);
+  // CASE 2: z is negative: emod(y, z) = fmod(y, -z).
+  z2.neg();
+  zfmod_zpos(x2, y2, z2);
+  z2.neg();
+  join_cases(x, y, z, x2, y2, z2);
+}
+
+// Propagator of the truncated modulus `x = y tmod z` with `z >= 1`.
+// The sign of `y` is split: tmod(y, z) = fmod(y, z) if y >= 0, and -fmod(-y, z) otherwise.
+template<class VT, class Arith>
+CUDA constexpr void ztmod_zpos(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  // y >= 0 slice: tmod(y, z) = fmod(y, z).
+  ZInterval<VT, Arith> xn(x), yn(y), zn(z);
+  y.lb().meet(VT{0});
+  if(!y.is_bot()) { zfmod_zpos(x, y, z); }
+  // y < 0 slice: tmod(y, z) = -fmod(-y, z).
+  yn.ub().meet(VT{-1});
+  if(!yn.is_bot()) {
+    xn.neg();
+    yn.neg();
+    zfmod_zpos(xn, yn, zn);
+    xn.neg();
+    yn.neg();
+  }
+  join_cases(x, y, z, xn, yn, zn);
+}
+
+// Propagator of the truncated modulus `x = y tmod z`, that is, `x = y - z * tdiv(y, z)` (`%` in C++).
+// Since tmod(y, z) = tmod(y, |z|), each sign of `z` is propagated with `ztmod_zpos`.
+template<class VT, class Arith>
+CUDA constexpr void ztmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  if(x.is_bot() || y.is_bot() || z.is_bot()) { return; }
+  ZInterval<VT, Arith> x2(x), y2(y), z2(z);
+  // CASE 1: z is positive.
+  ztmod_zpos(x, y, z);
+  // CASE 2: z is negative: tmod(y, z) = tmod(y, -z).
+  z2.neg();
+  ztmod_zpos(x2, y2, z2);
+  z2.neg();
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 template<class VT, class Arith>
@@ -1017,6 +1181,38 @@ CUDA INLINE constexpr bool zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& 
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
             ((z.is_singleton() && x.lb() == battery::ediv<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 / z (for any z != 0).
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zfmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  return x.is_bot() || y.is_bot() || z.is_bot() ||
+         (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
+            ((z.is_singleton() && x.lb() == battery::fmod<VT>(y.lb(), z.lb())) ||
+             (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zcmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  return x.is_bot() || y.is_bot() || z.is_bot() ||
+         (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
+            ((z.is_singleton() && x.lb() == battery::cmod<VT>(y.lb(), z.lb())) ||
+             (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr bool zemod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  return x.is_bot() || y.is_bot() || z.is_bot() ||
+         (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
+            ((z.is_singleton() && x.lb() == battery::emod<VT>(y.lb(), z.lb())) ||
+             (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
+}
+
+template<class VT, class Arith>
+CUDA INLINE constexpr bool ztmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
+  return x.is_bot() || y.is_bot() || z.is_bot() ||
+         (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
+            ((z.is_singleton() && x.lb() == battery::tmod<VT>(y.lb(), z.lb())) ||
+             (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
 }
 
 template<class VT, class Arith>
