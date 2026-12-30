@@ -9,48 +9,30 @@
 
 namespace lala {
 
-/** The values common to all the arithmetics over the integers represented by `VT`, which is either an integer or a floating-point type.
- * A floating-point type only represents integers, never a fractional part. */
 template <class VT>
-struct IntegerLimits
+struct BoundedArithmetic
 {
-  static_assert(std::is_integral_v<VT> || std::is_floating_point_v<VT>);
+  constexpr static const bool has_infinities = false;
 
   CUDA INLINE static constexpr VT inf() { return battery::limits<VT>::inf(); }
   CUDA INLINE static constexpr VT neg_inf() { return battery::limits<VT>::neg_inf(); }
 
-  // Largest finite element representable:
-  //   * `inf() - 1` for the integer types (`inf()` is reserved for positive infinity).
-  //   * 2^24 - 1 for `float` and 2^53 - 1 for `double`: above, some integers are not representable.
+  // Largest finite element representable: `inf() - 1` for the integer types, 2^24 - 1 for `float` and 2^53 - 1 for `double`.
   CUDA INLINE static constexpr VT largest() {
-    if constexpr(std::is_floating_point_v<VT>) {
-      return VT{2} / std::numeric_limits<VT>::epsilon() - VT{1};
-    }
-    else {
-      return inf() - VT{1};
-    }
+    if constexpr(std::is_floating_point_v<VT>) { return VT{2} / std::numeric_limits<VT>::epsilon() - VT{1}; }
+    else { return inf() - VT{1}; }
   }
 
-  // Smallest finite element representable, it is symmetric with `largest()`.
+  // Smallest finite element representable, symmetric with `largest()`.
   CUDA INLINE static constexpr VT smallest() { return -largest(); }
 
   // The integer `floor((l + u) / 2)` without intermediate overflow.
-  // Precondition: `l <= u`, and both are finite.
+  // Precondition: `l <= u`.
   CUDA INLINE static constexpr VT midpoint(VT l, VT u) {
-    if constexpr(std::is_floating_point_v<VT>) {
-      // `u - l` might be rounded if it is greater than 2^53, but the result is an integer in `[l, u)` if `l < u`.
-      return l + battery::fdiv<VT>(u - l, VT{2});
-    }
-    else {
-      return battery::midpoint(l, u);
-    }
+    if constexpr(std::is_floating_point_v<VT>) { return l + battery::fdiv<VT>(u - l, VT{2}); }
+    else { return battery::midpoint(l, u); }
   }
-};
 
-template <class VT>
-struct BoundedArithmetic : IntegerLimits<VT>
-{
-  constexpr static const bool has_infinities = false;
   CUDA INLINE static constexpr VT clamp_lb(VT r) { return r; }
   CUDA INLINE static constexpr VT clamp_ub(VT r) { return r; }
   CUDA INLINE static constexpr VT neg(VT a) { return -a; }
@@ -65,18 +47,28 @@ struct BoundedArithmetic : IntegerLimits<VT>
 };
 
 template <class VT>
-struct InfinityArithmetic : IntegerLimits<VT>
+struct InfinityArithmetic
 {
-  using IntegerLimits<VT>::largest;
-  using IntegerLimits<VT>::smallest;
-
   static_assert(std::is_integral_v<VT>, "InfinityArithmetic requires VT to be an integer type.");
   constexpr static const bool has_infinities = true;
 
   #define INF battery::limits<VT>::inf()
   #define NINF battery::limits<VT>::neg_inf()
 
-  // Since `smallest()` is symmetric with `largest()`, `NINF + 1` is always normalized to `NINF` in the operations below.
+  CUDA INLINE static constexpr VT inf() { return INF; }
+  CUDA INLINE static constexpr VT neg_inf() { return NINF; }
+
+  // Largest finite element representable (`INF` is reserved for positive infinity).
+  CUDA INLINE static constexpr VT largest() { return INF - VT{1}; }
+
+  // Smallest finite element representable (`NINF` is reserved for negative infinity).
+  // Note that it is symmetric with `largest()`, hence `NINF + 1` is always normalized to `NINF` in the operations below (with `saturate`).
+  CUDA INLINE static constexpr VT smallest() { return -largest(); }
+
+  // The integer `floor((l + u) / 2)` without intermediate overflow.
+  // Precondition: `l <= u`, and both are finite.
+  CUDA INLINE static constexpr VT midpoint(VT l, VT u) { return battery::midpoint(l, u); }
+
   CUDA INLINE static constexpr VT saturate(VT r) { return r == smallest() - 1 ? NINF : r; }
 
   // Lower bound computed from non-empty inputs: INF can only come from an overflow, so it is converted to largest().
@@ -207,15 +199,26 @@ struct InfinityArithmetic : IntegerLimits<VT>
 // Note: Edge values such as 2^24 are mapped to infinity, because with round-to-nearest, 2^24 + 1 is rounded to 2^24, so they cannot be distinguished.
 template <class VT>
   requires std::is_floating_point_v<VT>
-struct InfinityArithmetic<VT> : IntegerLimits<VT>
+struct InfinityArithmetic<VT>
 {
-  using IntegerLimits<VT>::largest;
-  using IntegerLimits<VT>::smallest;
-
   #define INF battery::limits<VT>::inf()
   #define NINF battery::limits<VT>::neg_inf()
 
   constexpr static const bool has_infinities = true;
+
+  CUDA INLINE static constexpr VT inf() { return INF; }
+  CUDA INLINE static constexpr VT neg_inf() { return NINF; }
+
+  // Smallest finite element representable: -(2^24 - 1) for `float` and -(2^53 - 1) for `double`.
+  CUDA INLINE static constexpr VT smallest() { return -largest(); }
+
+  // Largest finite element representable: 2^24 - 1 for `float` and 2^53 - 1 for `double`.
+  CUDA INLINE static constexpr VT largest() { return VT{2} / std::numeric_limits<VT>::epsilon() - VT{1}; }
+
+  // The integer `floor((l + u) / 2)` without intermediate overflow.
+  // `u - l` might be rounded if it is greater than 2^53, but the result is an integer in `[l, u)` if `l < u`.
+  // Precondition: `l <= u`, and both are finite.
+  CUDA INLINE static constexpr VT midpoint(VT l, VT u) { return l + battery::fdiv<VT>(u - l, VT{2}); }
 
   // Maps `r` to the closest infinity if `|r| >= M` with `M` the number of integers representable in the underlying type.
   // Sound because rounding is monotone and M is representable: if the exact result `e` is such that `|e| < M` then `r == e`, otherwise `|r| >= M`.
