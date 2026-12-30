@@ -539,6 +539,24 @@ std::ostream& operator<<(std::ostream &s, const ZInterval<VT, Arith, Mem> &itv) 
 
 namespace tell {
 
+// Join the result of two cases of a propagator, `(x, y, z)` and `(x2, y2, z2)`, into `(x, y, z)`.
+// A case where one of the intervals is empty does not contribute to the join.
+template<class VT, class Arith>
+CUDA INLINE constexpr void join_cases(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z,
+  const ZInterval<VT, Arith>& x2, const ZInterval<VT, Arith>& y2, const ZInterval<VT, Arith>& z2)
+{
+  if(x.is_bot() || y.is_bot() || z.is_bot()) {
+    x = x2;
+    y = y2;
+    z = z2;
+  }
+  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
+    x.join(x2);
+    y.join(y2);
+    z.join(z2);
+  }
+}
+
 template <class VT, class Arith, class Prop>
 CUDA void splitjoin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z, ZInterval<VT, Arith>& r, VT a, Prop prop) {
   using battery::min;
@@ -554,11 +572,7 @@ CUDA void splitjoin(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<
     r = r2;
     r.lb() = max<VT>(r.lb(), a);
     prop(x, y, z);
-    if(x2.is_bot() || y2.is_bot() || z2.is_bot()) { return; }
-    if(x.is_bot() || y.is_bot() || z.is_bot()) { x = x2; y = y2; z = z2; return; }
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
+    join_cases(x, y, z, x2, y2, z2);
     // prop(x,y,z);
   }
 }
@@ -680,16 +694,7 @@ CUDA constexpr void zfdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   y2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the ceiling division `x = y cdiv z`.
@@ -711,16 +716,7 @@ CUDA constexpr void zcdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the Euclidean division `x = y ediv z`.
@@ -738,16 +734,7 @@ CUDA constexpr void zediv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   zfdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 // Propagator of the truncated division `x = y tdiv z` with `z >= 0`.
@@ -806,16 +793,7 @@ CUDA constexpr void ztdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInt
   ztdiv_zpos(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
 
 namespace research {
@@ -823,11 +801,10 @@ namespace research {
 template<class VT, class Arith>
 CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   // y >= 0 slice: trunc(y, z) = floor(y, z).
-  ZInterval<VT, Arith> xp(x), yp(y), zp(z);
-  yp.lb().meet(VT{0});
-  if(!yp.is_bot()) { zfdiv_zpos(xp, yp, zp); }
-  // y < 0 slice: trunc(y, z) = ceil(y, z) = -floor(-y, z).
   ZInterval<VT, Arith> xn(x), yn(y), zn(z);
+  y.lb().meet(VT{0});
+  if(!y.is_bot()) { zfdiv_zpos(x, y, z); }
+  // y < 0 slice: trunc(y, z) = ceil(y, z) = -floor(-y, z).
   yn.ub().meet(VT{-1});
   if(!yn.is_bot()) {
     xn.neg();
@@ -837,17 +814,7 @@ CUDA constexpr void ztdiv_pos_f(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y
     yn.neg();
   }
   // Join the two y-slices (a bot slice contributes nothing).
-  bool botp = xp.is_bot() || yp.is_bot() || zp.is_bot();
-  bool botn = xn.is_bot() || yn.is_bot() || zn.is_bot();
-  if(botp && botn) { x.meet_bot(); y.meet_bot(); z.meet_bot(); }
-  else if(botp) { x = xn; y = yn; z = zn; }
-  else if(botn) { x = xp; y = yp; z = zp; }
-  else {
-    x = xp; y = yp; z = zp;
-    x.join(xn);
-    y.join(yn);
-    z.join(zn);
-  }
+  join_cases(x, y, z, xn, yn, zn);
 }
 
 // For research-purpose only, use the more efficient `ztdiv` instead.
@@ -869,35 +836,8 @@ CUDA constexpr void ztdiv_with_fdiv(ZInterval<VT, Arith>& x, ZInterval<VT, Arith
   ztdiv_pos_f(x2, y2, z2);
   x2.neg();
   z2.neg();
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
+  join_cases(x, y, z, x2, y2, z2);
 }
-}
-
-// Join the result of two cases of a propagator, `(x, y, z)` and `(x2, y2, z2)`, into `(x, y, z)`.
-// A case where one of the intervals is empty does not contribute to the join.
-template<class VT, class Arith>
-CUDA INLINE constexpr void join_cases(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z,
-  const ZInterval<VT, Arith>& x2, const ZInterval<VT, Arith>& y2, const ZInterval<VT, Arith>& z2)
-{
-  if(x.is_bot() || y.is_bot() || z.is_bot()) {
-    x = x2;
-    y = y2;
-    z = z2;
-  }
-  else if(!x2.is_bot() && !y2.is_bot() && !z2.is_bot()) {
-    x.join(x2);
-    y.join(y2);
-    z.join(z2);
-  }
 }
 
 // Propagator of the floor modulus `x = y fmod z` with `z >= 1`, that is, `x = y - z * fdiv(y, z)` and `0 <= x < z`.
