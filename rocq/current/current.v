@@ -4888,6 +4888,1334 @@ Proof.
       try apply mem_ge0; try apply mem_lem1; lia.
 Qed.
 
+(* ------------------------------------------------------------------ *)
+(** ** Multiplication with a pseudo-Boolean or a constant factor *)
+
+(** [I^2026] with the C++ order of [zmul_precise]: [fdiv] before [cdiv]. *)
+Definition prop_mul26f (x y z : X) (d : dom) : dom :=
+  rfd d x (imul (d y) (d z)) (fun d =>
+    cond_step (fun d => notin 0 (d x) || notin 0 (d y))
+              (fun d => prop_cdiv z x y (prop_fdiv z x y d))
+      (cond_step (fun d => notin 0 (d x) || notin 0 (d z))
+                 (fun d => prop_cdiv y x z (prop_fdiv y x z d)) d)).
+
+(** C++ [zmul]: [I^2007] followed by [x <- x meet y * z]. *)
+Definition prop_mulcpp (x y z : X) (d : dom) : dom :=
+  rfd (prop_mul07 x y z d) x (imul (prop_mul07 x y z d y) (prop_mul07 x y z d z)) (fun d => d).
+
+(** Reductivity and completeness of the best division propagators, as used below. *)
+Lemma fdiv_red (u v w : X) (D : dom) : u <> v -> u <> w -> v <> w -> leI (prop_fdiv u v w D) D.
+Proof. intros H1 H2 H3. exact (is_best_reductive _ _ _ (prop_fdiv_best u v w D H1 H2 H3)). Qed.
+
+Lemma cdiv_red (u v w : X) (D : dom) : u <> v -> u <> w -> v <> w -> leI (prop_cdiv u v w D) D.
+Proof. intros H1 H2 H3. exact (is_best_reductive _ _ _ (prop_cdiv_best u v w D H1 H2 H3)). Qed.
+
+Lemma fdiv_comp (u v w : X) (D : dom) (t : X) (n : Z) : u <> v -> u <> w -> v <> w ->
+  isbotI (prop_fdiv u v w D) = false -> mem n (prop_fdiv u v w D t) ->
+  (exists a, in_dom a D /\ (a w <> 0 /\ a u = floor_div (a v) (a w)) /\ a t <= n) /\
+  (exists a, in_dom a D /\ (a w <> 0 /\ a u = floor_div (a v) (a w)) /\ n <= a t).
+Proof. intros H1 H2 H3 N Hn. exact (proj2 (prop_fdiv_best u v w D H1 H2 H3) N t n Hn). Qed.
+
+Lemma cdiv_comp (u v w : X) (D : dom) (t : X) (n : Z) : u <> v -> u <> w -> v <> w ->
+  isbotI (prop_cdiv u v w D) = false -> mem n (prop_cdiv u v w D t) ->
+  (exists a, in_dom a D /\ (a w <> 0 /\ a u = ceil_div (a v) (a w)) /\ a t <= n) /\
+  (exists a, in_dom a D /\ (a w <> 0 /\ a u = ceil_div (a v) (a w)) /\ n <= a t).
+Proof. intros H1 H2 H3 N Hn. exact (proj2 (prop_cdiv_best u v w D H1 H2 H3) N t n Hn). Qed.
+
+Lemma not_leI (a b : dom) (w : X) (v : Z) : isbotI a = false -> mem v (a w) ->
+  (isbotI b = false -> ~ mem v (b w)) -> ~ leI a b.
+Proof.
+  intros Ha Hv Hb [H|H]; [congruence|].
+  destruct (isbotI b) eqn:E.
+  - apply isbotI_true in E. destruct E as [w' Hw']. rewrite isbotI_false in Ha.
+    destruct (proj1 (isbot_false_iff _) (Ha w')) as [v' Hv']. specialize (H w').
+    rewrite itv_le_mem in H. apply H in Hv'. rewrite isbot_true_iff in Hw'. exact (Hw' v' Hv').
+  - apply (Hb eq_refl). specialize (H w). rewrite itv_le_mem in H. auto.
+Qed.
+
+Section MulCex.
+Variables x y z : X.
+Hypothesis Hxy : x <> y.
+Hypothesis Hxz : x <> z.
+Hypothesis Hyz : y <> z.
+
+Definition dom3 (ix iy iz : itv) : dom := fun w =>
+  if X_eq_dec w x then ix else if X_eq_dec w y then iy else if X_eq_dec w z then iz else itop.
+
+Definition a3 (vx vy vz : Z) : Asn := fun w =>
+  if X_eq_dec w x then vx else if X_eq_dec w y then vy else if X_eq_dec w z then vz else 0.
+
+Ltac dec3 := unfold dom3, a3; repeat match goal with |- context [X_eq_dec ?a ?b] =>
+  destruct (X_eq_dec a b); try congruence end.
+
+Lemma dom3_x (ix iy iz : itv) : dom3 ix iy iz x = ix. Proof. dec3. Qed.
+Lemma dom3_y (ix iy iz : itv) : dom3 ix iy iz y = iy. Proof. dec3. Qed.
+Lemma dom3_z (ix iy iz : itv) : dom3 ix iy iz z = iz. Proof. dec3. Qed.
+Lemma a3_x (vx vy vz : Z) : a3 vx vy vz x = vx. Proof. dec3. Qed.
+Lemma a3_y (vx vy vz : Z) : a3 vx vy vz y = vy. Proof. dec3. Qed.
+Lemma a3_z (vx vy vz : Z) : a3 vx vy vz z = vz. Proof. dec3. Qed.
+
+Lemma in_dom3 (ix iy iz : itv) (vx vy vz : Z) : mem vx ix -> mem vy iy -> mem vz iz ->
+  in_dom (a3 vx vy vz) (dom3 ix iy iz).
+Proof.
+  intros Hx Hy Hz w. unfold dom3, a3. destruct (X_eq_dec w x); auto.
+  destruct (X_eq_dec w y); auto. destruct (X_eq_dec w z); auto.
+  split; [apply zle_ninf|apply zle_pinf].
+Qed.
+
+(** The values of the solutions of [x = y * z] in [d] are on one side of [vb] in [x]. *)
+Lemma not_best (c : cstr) (d e : dom) (vb : Z) : (forall a, rel c a -> a x = a y * a z) ->
+  (forall a, in_dom a d -> a x = a y * a z -> a x < vb) \/
+  (forall a, in_dom a d -> a x = a y * a z -> vb < a x) ->
+  isbotI e = false -> mem vb (e x) -> ~ eqvI e (best_I c d).
+Proof.
+  intros Hc Hs He H1 [[He' _]|Heq]; [congruence|]. rewrite Heq, best_I_bestR, mem_bestR in H1.
+  destruct H1 as [[a [Ha [HR Hle]]] [a' [Ha' [HR' Hle']]]]. apply Hc in HR. apply Hc in HR'.
+  destruct Hs as [Hs|Hs]; [specialize (Hs a' Ha' HR')|specialize (Hs a Ha HR)]; lia.
+Qed.
+
+Lemma in_upd_x (d : dom) (I : itv) (a : Asn) :
+  in_dom a d -> mem (a x) I -> in_dom a (upd d x (imeet (d x) I)).
+Proof. intros H1 H2. apply in_dom_upd; auto. apply mem_meet; auto. Qed.
+
+Lemma mem_imul_wit (i j : itv) (v y1 z1 y2 z2 : Z) : isbot i = false -> isbot j = false ->
+  mem y1 i -> mem z1 j -> mem y2 i -> mem z2 j -> y1 * z1 <= v -> v <= y2 * z2 -> mem v (imul i j).
+Proof. intros. apply imul_mem; auto. split; eauto. Qed.
+
+(** Two best division propagators on [u = x / w] in sequence keep every
+    assignment [b] built from the coordinates of solutions [a0], [a1], [a2]
+    of the first one, if [b] is a solution of the second one. *)
+Lemma div2_keep (o1 o2 : op) (p1 p2 : X -> X -> X -> dom -> dom) (u w : X) (d1 : dom)
+  (a0 a1 a2 b : Asn) :
+  (forall d, is_best (rel (mkC u o1 x w)) d (p1 u x w d)) ->
+  (forall d, is_best (rel (mkC u o2 x w)) d (p2 u x w d)) ->
+  in_dom a0 d1 -> in_dom a1 d1 -> in_dom a2 d1 ->
+  rel (mkC u o1 x w) a0 -> rel (mkC u o1 x w) a1 -> rel (mkC u o1 x w) a2 ->
+  (forall v, b v = a0 v \/ b v = a1 v \/ b v = a2 v) ->
+  rel (mkC u o2 x w) a0 -> rel (mkC u o2 x w) b ->
+  in_dom a0 (p2 u x w (p1 u x w d1)) /\ in_dom b (p2 u x w (p1 u x w d1)).
+Proof.
+  intros B1 B2 H0 H1 H2 C0 C1 C2 Hb F0 Fb.
+  assert (S1 := proj1 (B1 d1)). assert (S2 := proj1 (B2 (p1 u x w d1))).
+  assert (B : in_dom b (p1 u x w d1)).
+  { intros v. destruct (Hb v) as [E|[E|E]]; rewrite E;
+      [apply (S1 a0 H0 C0)|apply (S1 a1 H1 C1)|apply (S1 a2 H2 C2)]. }
+  split; apply S2; auto.
+Qed.
+
+Lemma cdiv_fdiv_keep (u w : X) (d1 : dom) (a0 a1 a2 b : Asn) : u <> x -> u <> w -> x <> w ->
+  in_dom a0 d1 -> in_dom a1 d1 -> in_dom a2 d1 ->
+  rel (mkC u OCdiv x w) a0 -> rel (mkC u OCdiv x w) a1 -> rel (mkC u OCdiv x w) a2 ->
+  (forall v, b v = a0 v \/ b v = a1 v \/ b v = a2 v) ->
+  rel (mkC u OFdiv x w) a0 -> rel (mkC u OFdiv x w) b ->
+  in_dom a0 (prop_fdiv u x w (prop_cdiv u x w d1)) /\ in_dom b (prop_fdiv u x w (prop_cdiv u x w d1)).
+Proof.
+  intros Hux Huw Hxw. apply (div2_keep OCdiv OFdiv prop_cdiv prop_fdiv u w d1 a0 a1 a2 b);
+    intros d; [apply prop_cdiv_best|apply prop_fdiv_best]; auto.
+Qed.
+
+Lemma fdiv_cdiv_keep (u w : X) (d1 : dom) (a0 a1 a2 b : Asn) : u <> x -> u <> w -> x <> w ->
+  in_dom a0 d1 -> in_dom a1 d1 -> in_dom a2 d1 ->
+  rel (mkC u OFdiv x w) a0 -> rel (mkC u OFdiv x w) a1 -> rel (mkC u OFdiv x w) a2 ->
+  (forall v, b v = a0 v \/ b v = a1 v \/ b v = a2 v) ->
+  rel (mkC u OCdiv x w) a0 -> rel (mkC u OCdiv x w) b ->
+  in_dom a0 (prop_cdiv u x w (prop_fdiv u x w d1)) /\ in_dom b (prop_cdiv u x w (prop_fdiv u x w d1)).
+Proof.
+  intros Hux Huw Hxw. apply (div2_keep OFdiv OCdiv prop_fdiv prop_cdiv u w d1 a0 a1 a2 b);
+    intros d; [apply prop_fdiv_best|apply prop_cdiv_best]; auto.
+Qed.
+
+(** [I^2007] refines [x] once, first, with [x meet y * z]. *)
+Lemma mul07_x (u v : X) (d : dom) (a0 : Asn) (vb : Z) : x <> u -> x <> v -> u <> v ->
+  in_dom a0 d -> a0 x = a0 u * a0 v -> mem vb (d x) -> mem vb (imul (d u) (d v)) ->
+  isbotI (prop_mul07 x u v d) = false /\ mem vb (prop_mul07 x u v d x).
+Proof.
+  intros Hxu Hxv Huv Ha0 HR Hx Hm.
+  destruct (claim_20_mul07 x u v Hxu Hxv Huv) as [S _].
+  assert (A : in_dom a0 (prop_mul07 x u v d)).
+  { exact (proj2 (sound_at_iff (rel (mkC x OMul u v)) d _) (S d) a0 Ha0 HR). }
+  assert (Nb := in_dom_nb _ _ A). split; auto. unfold prop_mul07 in *.
+  destruct (prop3_spec x _ u _ v _ d Hxu Hxv Huv Nb)
+    as [I1 [I2 [I3 [D1 [D2 [D3 [N1 [N2 [N3 [Ex [Ey [Ez Ho]]]]]]]]]]]].
+  rewrite Ex, D1. apply mem_meet. auto.
+Qed.
+
+Lemma notin_d1 (d1 d : dom) (I i : itv) (w : X) : d1 = upd d x (imeet (d x) I) -> w <> x ->
+  d w = i -> notin 0 i = true -> notin 0 (d1 w) = true.
+Proof. intros -> Hw Hd Hn. rewrite upd_neq by auto. rewrite Hd. exact Hn. Qed.
+
+Lemma notin_a (d : dom) (a : Asn) (w : X) : in_dom a d -> a w = 0 -> notin 0 (d w) = false.
+Proof. intros Ha Hw. apply notin_false. rewrite <- Hw. apply Ha. Qed.
+
+Lemma isbot_d1 (d : dom) (I : itv) (a : Asn) : in_dom a (upd d x (imeet (d x) I)) ->
+  isbot (imeet (d x) I) = false.
+Proof. intros Ha. apply isbot_false_iff. exists (a x). pose proof (Ha x) as H. rewrite upd_eq in H. exact H. Qed.
+
+Ltac relc := unfold rel; cbn [cx cop cy cz rel_op]; rewrite ?a3_x, ?a3_y, ?a3_z; split; [lia|reflexivity].
+Ltac coords := let v := fresh "v" in intros v; unfold a3;
+  destruct (X_eq_dec v x); [|destruct (X_eq_dec v y); [|destruct (X_eq_dec v z)]]; lia.
+Ltac memfin := apply mem_fin; lia.
+Ltac sols d := let a := fresh "a" in let Ha := fresh "Ha" in let HR := fresh "HR" in
+  intros a Ha HR; pose proof (Ha x) as Ax; pose proof (Ha y) as Ay; pose proof (Ha z) as Az;
+  unfold d in Ax, Ay, Az; rewrite dom3_x, mem_fin in Ax; rewrite dom3_y, mem_fin in Ay;
+  rewrite dom3_z, mem_fin in Az.
+
+Lemma rel_mul (a : Asn) : rel (mkC x OMul y z) a \/ rel (mkC x OMul z y) a -> a x = a y * a z.
+Proof. unfold rel; cbn [cx cop cy cz rel_op]. lia. Qed.
+
+(** *** Pseudo-Boolean factor: [x in [0, 1]], [y = 2], [z in [0, 1]].
+    Every solution has [x = 0] ([y * z] is [0] or [2]), but [I^2026] and
+    [I^2007] keep [x = 1].  In [I^2026], [y] is not refined ([0] is in [x]
+    and [z]), and the best [z = cdiv(x, y)] then [z = fdiv(x, y)] fix
+    [z = 0] without removing [x = 1] (as [0 = fdiv(1, 2)]); [I^2007]
+    refines [x] only once, first. *)
+Definition db : dom := dom3 (Fin 0, Fin 1) (Fin 2, Fin 2) (Fin 0, Fin 1).
+
+Lemma db_sol : forall a, in_dom a db -> a x = a y * a z -> a x < 1.
+Proof. sols db. assert (a y = 2) as E by lia. rewrite E in HR. lia. Qed.
+
+Theorem mul_bool_not_best :
+  db z = (Fin 0, Fin 1) /\
+  ~ eqvI (prop_mul26 x y z db) (best_I (mkC x OMul y z) db) /\
+  ~ eqvI (prop_mul26 x z y db) (best_I (mkC x OMul z y) db) /\
+  ~ eqvI (prop_mul07 x y z db) (best_I (mkC x OMul y z) db) /\
+  ~ eqvI (prop_mul07 x z y db) (best_I (mkC x OMul z y) db).
+Proof.
+  assert (K : forall c e, (c = mkC x OMul y z \/ c = mkC x OMul z y) ->
+            isbotI e = false -> mem 1 (e x) -> ~ eqvI e (best_I c db)).
+  { intros c e Hc. apply not_best; [|left; apply db_sol].
+    intros a Ha. apply rel_mul. destruct Hc; subst; auto. }
+  assert (K1 : forall e, in_dom (a3 1 2 0) e -> ~ eqvI e (best_I (mkC x OMul y z) db) /\
+                                              ~ eqvI e (best_I (mkC x OMul z y) db)).
+  { intros e He. assert (N := in_dom_nb _ _ He). pose proof (He x) as H. rewrite a3_x in H.
+    split; apply K; auto. }
+  assert (A0 : in_dom (a3 0 2 0) db) by (apply in_dom3; memfin).
+  assert (A1 : in_dom (a3 1 2 1) db) by (apply in_dom3; memfin).
+  assert (Myz : forall v, 0 <= v <= 1 -> mem v (imul (db y) (db z))).
+  { intros v Hv. unfold db. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 2 0 2 1); try reflexivity; try memfin; lia. }
+  assert (Mzy : forall v, 0 <= v <= 1 -> mem v (imul (db z) (db y))).
+  { intros v Hv. unfold db. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 0 2 1 2); try reflexivity; try memfin; lia. }
+  split; [apply dom3_z|split; [|split; [|split]]].
+  - (* I^2026, z pseudo-Boolean *)
+    set (I := imul (db y) (db z)).
+    assert (H0 : in_dom (a3 0 2 0) (upd db x (imeet (db x) I))).
+    { apply in_upd_x; auto. rewrite a3_x. apply Myz; lia. }
+    assert (H1 : in_dom (a3 1 2 1) (upd db x (imeet (db x) I))).
+    { apply in_upd_x; auto. rewrite a3_x. apply Myz; lia. }
+    rewrite mul26_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd db x (imeet (db x) I)) in *.
+    assert (Ey : mul26_y x y z d1 = d1).
+    { unfold mul26_y, cond_step. rewrite (notin_a _ _ x H0 (a3_x _ _ _)), (notin_a _ _ z H0 (a3_z _ _ _)). reflexivity. }
+    rewrite Ey. unfold mul26_z, cond_step.
+    rewrite (notin_d1 d1 db I (Fin 2, Fin 2) y eq_refl ltac:(auto) (dom3_y _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    apply (proj1 (K1 _ (proj2 (cdiv_fdiv_keep z y d1 (a3 0 2 0) (a3 1 2 1) (a3 1 2 1) (a3 1 2 0) ltac:(auto) ltac:(auto) ltac:(auto) H0 H1 H1 ltac:(relc) ltac:(relc) ltac:(relc) ltac:(coords) ltac:(relc) ltac:(relc))))).
+  - (* I^2026, y pseudo-Boolean (the first factor is [z]) *)
+    set (I := imul (db z) (db y)).
+    assert (H0 : in_dom (a3 0 2 0) (upd db x (imeet (db x) I))).
+    { apply in_upd_x; auto. rewrite a3_x. apply Mzy; lia. }
+    assert (H1 : in_dom (a3 1 2 1) (upd db x (imeet (db x) I))).
+    { apply in_upd_x; auto. rewrite a3_x. apply Mzy; lia. }
+    rewrite mul26_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd db x (imeet (db x) I)) in *.
+    unfold mul26_y. unfold cond_step at 1.
+    rewrite (notin_d1 d1 db I (Fin 2, Fin 2) y eq_refl ltac:(auto) (dom3_y _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    destruct (cdiv_fdiv_keep z y d1 (a3 0 2 0) (a3 1 2 1) (a3 1 2 1) (a3 1 2 0)) as [D0 D1];
+      auto; try relc; try coords.
+    unfold mul26_z, cond_step.
+    rewrite (notin_a _ _ x D0 (a3_x _ _ _)), (notin_a _ _ z D0 (a3_z _ _ _)). cbv beta iota.
+    exact (proj2 (K1 _ D1)).
+  - destruct (mul07_x y z db (a3 0 2 0) 1) as [N M]; auto; try (rewrite ?a3_x, ?a3_y, ?a3_z; lia);
+      try (unfold db; rewrite dom3_x; memfin); try (apply Myz; lia).
+  - destruct (mul07_x z y db (a3 0 2 0) 1) as [N M]; auto; try (rewrite ?a3_x, ?a3_y, ?a3_z; lia);
+      try (unfold db; rewrite dom3_x; memfin); try (apply Mzy; lia).
+Qed.
+
+(** *** Constant factor.
+    With [x in [0, 3]], [y in [0, 3]] and [z = 2], the solutions have
+    [x in {0, 2}], but [I^2026] keeps [x = 3]: the best [y = cdiv(x, 2)]
+    then [y = fdiv(x, 2)] give [y in [0, 1]] and keep [(x, y) = (3, 1)];
+    [z] is then not refined ([0] is in [x] and [y]).  The C++ order
+    ([fdiv] before [cdiv]) is not best either: with [x, y in [-6, 0]] and
+    [z = 4], it keeps [x = -6] (with [y = -1 = cdiv(-6, 4)]) while the
+    solutions have [x >= -4].  With [x in [5, 6]], [y in [2, 6]] and
+    [z = 2], [I^2007] keeps [x = 5]: it refines [y] to [3] after [x]. *)
+Definition dc : dom := dom3 (Fin 0, Fin 3) (Fin 0, Fin 3) (Fin 2, Fin 2).
+Definition df : dom := dom3 (Fin (-6), Fin 0) (Fin (-6), Fin 0) (Fin 4, Fin 4).
+Definition dk : dom := dom3 (Fin 5, Fin 6) (Fin 2, Fin 6) (Fin 2, Fin 2).
+
+Lemma dc_sol : forall a, in_dom a dc -> a x = a y * a z -> a x < 3.
+Proof. sols dc. assert (a z = 2) as E by lia. rewrite E in HR. lia. Qed.
+
+Lemma df_sol : forall a, in_dom a df -> a x = a y * a z -> -6 < a x.
+Proof. sols df. assert (a z = 4) as E by lia. rewrite E in HR. lia. Qed.
+
+Lemma dk_sol : forall a, in_dom a dk -> a x = a y * a z -> 5 < a x.
+Proof. sols dk. assert (a z = 2) as E by lia. rewrite E in HR. lia. Qed.
+
+Lemma cex_K (d e : dom) (vb : Z) (b : Asn) :
+  (forall a, in_dom a d -> a x = a y * a z -> a x < vb) \/
+  (forall a, in_dom a d -> a x = a y * a z -> vb < a x) ->
+  in_dom b e -> b x = vb ->
+  ~ eqvI e (best_I (mkC x OMul y z) d) /\ ~ eqvI e (best_I (mkC x OMul z y) d).
+Proof.
+  intros Hs He Hb. assert (N := in_dom_nb _ _ He). pose proof (He x) as H. rewrite Hb in H.
+  split; apply (not_best _ d e vb); auto; intros a Ha; apply rel_mul; auto.
+Qed.
+
+Theorem mul_const_not_best :
+  dc z = (Fin 2, Fin 2) /\ df z = (Fin 4, Fin 4) /\ dk z = (Fin 2, Fin 2) /\
+  ~ eqvI (prop_mul26 x y z dc) (best_I (mkC x OMul y z) dc) /\
+  ~ eqvI (prop_mul26 x z y dc) (best_I (mkC x OMul z y) dc) /\
+  ~ eqvI (prop_mul26f x y z df) (best_I (mkC x OMul y z) df) /\
+  ~ eqvI (prop_mul26f x z y df) (best_I (mkC x OMul z y) df) /\
+  ~ eqvI (prop_mul07 x y z dk) (best_I (mkC x OMul y z) dk) /\
+  ~ eqvI (prop_mul07 x z y dk) (best_I (mkC x OMul z y) dk).
+Proof.
+  (* [dc]: solutions [(0, 0, 2)], [(3, 2, 2)], [(2, 1, 2)] of [y = cdiv(x, z)]. *)
+  assert (C0 : in_dom (a3 0 0 2) dc) by (apply in_dom3; memfin).
+  assert (C1 : in_dom (a3 3 2 2) dc) by (apply in_dom3; memfin).
+  assert (C2 : in_dom (a3 2 1 2) dc) by (apply in_dom3; memfin).
+  assert (Cyz : forall v, 0 <= v <= 3 -> mem v (imul (dc y) (dc z))).
+  { intros v Hv. unfold dc. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 0 2 3 2); try reflexivity; try memfin; lia. }
+  assert (Czy : forall v, 0 <= v <= 3 -> mem v (imul (dc z) (dc y))).
+  { intros v Hv. unfold dc. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 2 0 2 3); try reflexivity; try memfin; lia. }
+  (* [df]: solutions [(0, 0, 4)], [(-6, -2, 4)], [(-4, -1, 4)] of [y = fdiv(x, z)]. *)
+  assert (F0 : in_dom (a3 0 0 4) df) by (apply in_dom3; memfin).
+  assert (F1 : in_dom (a3 (-6) (-2) 4) df) by (apply in_dom3; memfin).
+  assert (F2 : in_dom (a3 (-4) (-1) 4) df) by (apply in_dom3; memfin).
+  assert (Fyz : forall v, -6 <= v <= 0 -> mem v (imul (df y) (df z))).
+  { intros v Hv. unfold df. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ (-6) 4 0 4); try reflexivity; try memfin; lia. }
+  assert (Fzy : forall v, -6 <= v <= 0 -> mem v (imul (df z) (df y))).
+  { intros v Hv. unfold df. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 4 (-6) 4 0); try reflexivity; try memfin; lia. }
+  split; [apply dom3_z|split; [apply dom3_z|split; [apply dom3_z|]]].
+  split; [|split; [|split; [|split; [|split]]]].
+  - (* I^2026, z constant *)
+    set (I := imul (dc y) (dc z)).
+    assert (H0 : in_dom (a3 0 0 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+    assert (H1 : in_dom (a3 3 2 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+    assert (H2 : in_dom (a3 2 1 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+    rewrite mul26_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd dc x (imeet (dc x) I)) in *.
+    unfold mul26_y. unfold cond_step at 1.
+    rewrite (notin_d1 d1 dc I (Fin 2, Fin 2) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    destruct (cdiv_fdiv_keep y z d1 (a3 0 0 2) (a3 3 2 2) (a3 2 1 2) (a3 3 1 2)) as [D0 D1];
+      auto; try relc; try coords.
+    unfold mul26_z, cond_step. rewrite (notin_a _ _ x D0 (a3_x _ _ _)), (notin_a _ _ y D0 (a3_y _ _ _)).
+    cbv beta iota. apply (proj1 (cex_K dc _ 3 (a3 3 1 2) (or_introl dc_sol) D1 (a3_x _ _ _))).
+  - (* I^2026, y constant (the first factor is [z]) *)
+    set (I := imul (dc z) (dc y)).
+    assert (H0 : in_dom (a3 0 0 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Czy; lia).
+    assert (H1 : in_dom (a3 3 2 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Czy; lia).
+    assert (H2 : in_dom (a3 2 1 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Czy; lia).
+    rewrite mul26_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd dc x (imeet (dc x) I)) in *.
+    assert (Ey : mul26_y x z y d1 = d1).
+    { unfold mul26_y, cond_step. rewrite (notin_a _ _ x H0 (a3_x _ _ _)), (notin_a _ _ y H0 (a3_y _ _ _)). reflexivity. }
+    rewrite Ey. unfold mul26_z, cond_step.
+    rewrite (notin_d1 d1 dc I (Fin 2, Fin 2) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    destruct (cdiv_fdiv_keep y z d1 (a3 0 0 2) (a3 3 2 2) (a3 2 1 2) (a3 3 1 2)) as [D0 D1];
+      auto; try relc; try coords.
+    cbv beta iota. apply (proj2 (cex_K dc _ 3 (a3 3 1 2) (or_introl dc_sol) D1 (a3_x _ _ _))).
+  - (* C++ order, z constant *)
+    set (I := imul (df y) (df z)).
+    assert (H0 : in_dom (a3 0 0 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+    assert (H1 : in_dom (a3 (-6) (-2) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+    assert (H2 : in_dom (a3 (-4) (-1) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+    unfold prop_mul26f. rewrite rfd_nb_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd df x (imeet (df x) I)) in *.
+    unfold cond_step at 2.
+    rewrite (notin_d1 d1 df I (Fin 4, Fin 4) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    destruct (fdiv_cdiv_keep y z d1 (a3 0 0 4) (a3 (-6) (-2) 4) (a3 (-4) (-1) 4) (a3 (-6) (-1) 4))
+      as [D0 D1]; auto; try relc; try coords.
+    unfold cond_step. rewrite (notin_a _ _ x D0 (a3_x _ _ _)), (notin_a _ _ y D0 (a3_y _ _ _)).
+    cbv beta iota. apply (proj1 (cex_K df _ (-6) (a3 (-6) (-1) 4) (or_intror df_sol) D1 (a3_x _ _ _))).
+  - (* C++ order, y constant (the first factor is [z]) *)
+    set (I := imul (df z) (df y)).
+    assert (H0 : in_dom (a3 0 0 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fzy; lia).
+    assert (H1 : in_dom (a3 (-6) (-2) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fzy; lia).
+    assert (H2 : in_dom (a3 (-4) (-1) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fzy; lia).
+    unfold prop_mul26f. rewrite rfd_nb_eq by exact (isbot_d1 _ _ _ H0). fold I.
+    set (d1 := upd df x (imeet (df x) I)) in *.
+    assert (Ey : cond_step (fun d => notin 0 (d x) || notin 0 (d y))
+                   (fun d => prop_cdiv z x y (prop_fdiv z x y d)) d1 = d1).
+    { unfold cond_step. rewrite (notin_a _ _ x H0 (a3_x _ _ _)), (notin_a _ _ y H0 (a3_y _ _ _)). reflexivity. }
+    rewrite Ey. unfold cond_step.
+    rewrite (notin_d1 d1 df I (Fin 4, Fin 4) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+    destruct (fdiv_cdiv_keep y z d1 (a3 0 0 4) (a3 (-6) (-2) 4) (a3 (-4) (-1) 4) (a3 (-6) (-1) 4))
+      as [D0 D1]; auto; try relc; try coords.
+    cbv beta iota. apply (proj2 (cex_K df _ (-6) (a3 (-6) (-1) 4) (or_intror df_sol) D1 (a3_x _ _ _))).
+  - (* I^2007, z constant *)
+    assert (Mk : mem 5 (imul (dk y) (dk z))).
+    { unfold dk. rewrite dom3_y, dom3_z.
+      apply (mem_imul_wit _ _ _ 2 2 6 2); try reflexivity; try memfin; lia. }
+    assert (Ak : in_dom (a3 6 3 2) dk) by (apply in_dom3; memfin).
+    assert (Rk : a3 6 3 2 x = a3 6 3 2 y * a3 6 3 2 z) by (rewrite a3_x, a3_y, a3_z; lia).
+    assert (Xk : mem 5 (dk x)) by (unfold dk; rewrite dom3_x; memfin).
+    destruct (mul07_x y z dk (a3 6 3 2) 5 ltac:(auto) ltac:(auto) ltac:(auto) Ak Rk Xk Mk) as [N M].
+    exact (not_best _ dk _ 5 (fun a Ha => rel_mul a (or_introl Ha)) (or_intror dk_sol) N M).
+  - (* I^2007, y constant (the first factor is [z]) *)
+    assert (Mk : mem 5 (imul (dk z) (dk y))).
+    { unfold dk. rewrite dom3_y, dom3_z.
+      apply (mem_imul_wit _ _ _ 2 2 2 6); try reflexivity; try memfin; lia. }
+    assert (Ak : in_dom (a3 6 3 2) dk) by (apply in_dom3; memfin).
+    assert (Rk : a3 6 3 2 x = a3 6 3 2 z * a3 6 3 2 y) by (rewrite a3_x, a3_y, a3_z; lia).
+    assert (Xk : mem 5 (dk x)) by (unfold dk; rewrite dom3_x; memfin).
+    destruct (mul07_x z y dk (a3 6 3 2) 5 ltac:(auto) ltac:(auto) ltac:(auto) Ak Rk Xk Mk) as [N M].
+    exact (not_best _ dk _ 5 (fun a Ha => rel_mul a (or_intror Ha)) (or_intror dk_sol) N M).
+Qed.
+
+
+(** *** The two orders of the division propagators in [I^2026] are incomparable. *)
+Lemma dc_keep : in_dom (a3 3 1 2) (prop_mul26 x y z dc).
+Proof.
+  assert (C0 : in_dom (a3 0 0 2) dc) by (apply in_dom3; memfin).
+  assert (C1 : in_dom (a3 3 2 2) dc) by (apply in_dom3; memfin).
+  assert (C2 : in_dom (a3 2 1 2) dc) by (apply in_dom3; memfin).
+  assert (Cyz : forall v, 0 <= v <= 3 -> mem v (imul (dc y) (dc z))).
+  { intros v Hv. unfold dc. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ 0 2 3 2); try reflexivity; try memfin; lia. }
+  set (I := imul (dc y) (dc z)).
+  assert (H0 : in_dom (a3 0 0 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+  assert (H1 : in_dom (a3 3 2 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+  assert (H2 : in_dom (a3 2 1 2) (upd dc x (imeet (dc x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Cyz; lia).
+  rewrite mul26_eq by exact (isbot_d1 _ _ _ H0). fold I.
+  set (d1 := upd dc x (imeet (dc x) I)) in *.
+  unfold mul26_y. unfold cond_step at 1.
+  rewrite (notin_d1 d1 dc I (Fin 2, Fin 2) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+  destruct (cdiv_fdiv_keep y z d1 (a3 0 0 2) (a3 3 2 2) (a3 2 1 2) (a3 3 1 2)) as [D0 D1];
+    auto; try relc; try coords.
+  unfold mul26_z, cond_step. rewrite (notin_a _ _ x D0 (a3_x _ _ _)), (notin_a _ _ y D0 (a3_y _ _ _)).
+  cbv beta iota. exact D1.
+Qed.
+
+Lemma df_keep : in_dom (a3 (-6) (-1) 4) (prop_mul26f x y z df).
+Proof.
+  assert (F0 : in_dom (a3 0 0 4) df) by (apply in_dom3; memfin).
+  assert (F1 : in_dom (a3 (-6) (-2) 4) df) by (apply in_dom3; memfin).
+  assert (F2 : in_dom (a3 (-4) (-1) 4) df) by (apply in_dom3; memfin).
+  assert (Fyz : forall v, -6 <= v <= 0 -> mem v (imul (df y) (df z))).
+  { intros v Hv. unfold df. rewrite dom3_y, dom3_z.
+    apply (mem_imul_wit _ _ _ (-6) 4 0 4); try reflexivity; try memfin; lia. }
+  set (I := imul (df y) (df z)).
+  assert (H0 : in_dom (a3 0 0 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+  assert (H1 : in_dom (a3 (-6) (-2) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+  assert (H2 : in_dom (a3 (-4) (-1) 4) (upd df x (imeet (df x) I))) by (apply in_upd_x; auto; rewrite a3_x; apply Fyz; lia).
+  unfold prop_mul26f. rewrite rfd_nb_eq by exact (isbot_d1 _ _ _ H0). fold I.
+  set (d1 := upd df x (imeet (df x) I)) in *.
+  unfold cond_step at 2.
+  rewrite (notin_d1 d1 df I (Fin 4, Fin 4) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl), orb_true_r. cbv beta iota.
+  destruct (fdiv_cdiv_keep y z d1 (a3 0 0 4) (a3 (-6) (-2) 4) (a3 (-4) (-1) 4) (a3 (-6) (-1) 4))
+    as [D0 D1]; auto; try relc; try coords.
+  unfold cond_step. rewrite (notin_a _ _ x D0 (a3_x _ _ _)), (notin_a _ _ y D0 (a3_y _ _ _)).
+  cbv beta iota. exact D1.
+Qed.
+
+(** On [df], [I^2026] removes [x = -6]: [y = cdiv(x, 4)] gives [y >= -1],
+    then [y = fdiv(-6, 4) = -2] is excluded. *)
+Lemma mul26_prunes_df (v : Z) : isbotI (prop_mul26 x y z df) = false ->
+  mem v (prop_mul26 x y z df x) -> -6 < v.
+Proof.
+  intros N Hv.
+  destruct (isbot (imeet (df x) (imul (df y) (df z)))) eqn:E1.
+  { unfold prop_mul26 in N. rewrite (rfd_bot df x _ _ E1) in N. discriminate. }
+  rewrite mul26_eq in N, Hv by exact E1.
+  set (d1 := upd df x (imeet (df x) (imul (df y) (df z)))) in *.
+  assert (Ey : mul26_y x y z d1 = prop_fdiv y x z (prop_cdiv y x z d1)).
+  { unfold mul26_y, cond_step.
+    rewrite (notin_d1 d1 df (imul (df y) (df z)) (Fin 4, Fin 4) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl),
+      orb_true_r. reflexivity. }
+  rewrite Ey in N, Hv.
+  set (C := prop_cdiv y x z d1) in *. set (D2 := prop_fdiv y x z C) in *.
+  assert (Rz : leI (mul26_z x y z D2) D2).
+  { unfold mul26_z. apply cond_step_red. intros d0.
+    eapply leI_trans; [apply fdiv_red|apply cdiv_red]; congruence. }
+  assert (N2 := leI_nb _ _ Rz N). assert (Hv2 := leI_sub _ _ x v Rz N Hv).
+  assert (Rf : leI D2 C) by (apply fdiv_red; congruence).
+  assert (Rc : leI C d1) by (apply cdiv_red; congruence).
+  assert (NC := leI_nb _ _ Rf N2).
+  assert (In1 : forall a, in_dom a d1 -> in_dom a df) by (intros a; apply leI_in_dom, leI_upd_meet).
+  destruct (fdiv_comp y x z C x v ltac:(congruence) ltac:(congruence) ltac:(congruence) N2 Hv2)
+    as [[a [Ha [[Ha0 Hay] La]]] _].
+  assert (Had := In1 _ (leI_in_dom _ _ _ Rc Ha)).
+  pose proof (Had x) as Ax. pose proof (Had z) as Az. unfold df in Ax, Az.
+  rewrite dom3_x, mem_fin in Ax. rewrite dom3_z, mem_fin in Az.
+  destruct (Z_lt_le_dec (-6) v) as [Hlt|Hle]; auto. exfalso.
+  assert (Ex : a x = -6) by lia. assert (Ez : a z = 4) by lia.
+  assert (Ey2 : a y = -2) by (rewrite Hay, Ex, Ez; reflexivity).
+  assert (M2 : mem (-2) (C y)) by (rewrite <- Ey2; apply Ha).
+  destruct (cdiv_comp y x z d1 y (-2) ltac:(congruence) ltac:(congruence) ltac:(congruence) NC M2)
+    as [[b [Hb [[Hb0 Hby] Lb]]] _].
+  assert (Hbd := In1 _ Hb). pose proof (Hbd x) as Bx. pose proof (Hbd z) as Bz. unfold df in Bx, Bz.
+  rewrite dom3_x, mem_fin in Bx. rewrite dom3_z, mem_fin in Bz.
+  assert (Bz4 : b z = 4) by lia. rewrite Bz4 in Hby. unfold ceil_div in Hby.
+  pose proof (Z.mul_div_le (- b x) 4 ltac:(lia)). lia.
+Qed.
+
+(** On [dc], the C++ order removes [x = 3]: [y = fdiv(x, 2)] gives [y <= 1],
+    then [y = cdiv(3, 2) = 2] is excluded. *)
+Lemma mul26f_prunes_dc (v : Z) : isbotI (prop_mul26f x y z dc) = false ->
+  mem v (prop_mul26f x y z dc x) -> v < 3.
+Proof.
+  intros N Hv. unfold prop_mul26f in N, Hv.
+  destruct (isbot (imeet (dc x) (imul (dc y) (dc z)))) eqn:E1.
+  { rewrite (rfd_bot dc x _ _ E1) in N. discriminate. }
+  rewrite rfd_nb_eq in N, Hv by exact E1. cbv beta in N, Hv.
+  set (d1 := upd dc x (imeet (dc x) (imul (dc y) (dc z)))) in *.
+  assert (Ey : cond_step (fun d => notin 0 (d x) || notin 0 (d z))
+                 (fun d => prop_cdiv y x z (prop_fdiv y x z d)) d1 = prop_cdiv y x z (prop_fdiv y x z d1)).
+  { unfold cond_step.
+    rewrite (notin_d1 d1 dc (imul (dc y) (dc z)) (Fin 2, Fin 2) z eq_refl ltac:(auto) (dom3_z _ _ _) eq_refl),
+      orb_true_r. reflexivity. }
+  rewrite Ey in N, Hv.
+  set (C := prop_fdiv y x z d1) in *. set (D2 := prop_cdiv y x z C) in *.
+  assert (Rz : leI (cond_step (fun d => notin 0 (d x) || notin 0 (d y))
+                      (fun d => prop_cdiv z x y (prop_fdiv z x y d)) D2) D2).
+  { apply cond_step_red. intros d0. eapply leI_trans; [apply cdiv_red|apply fdiv_red]; congruence. }
+  assert (N2 := leI_nb _ _ Rz N). assert (Hv2 := leI_sub _ _ x v Rz N Hv).
+  assert (Rc : leI D2 C) by (apply cdiv_red; congruence).
+  assert (Rf : leI C d1) by (apply fdiv_red; congruence).
+  assert (NC := leI_nb _ _ Rc N2).
+  assert (In1 : forall a, in_dom a d1 -> in_dom a dc) by (intros a; apply leI_in_dom, leI_upd_meet).
+  destruct (cdiv_comp y x z C x v ltac:(congruence) ltac:(congruence) ltac:(congruence) N2 Hv2)
+    as [_ [a [Ha [[Ha0 Hay] La]]]].
+  assert (Had := In1 _ (leI_in_dom _ _ _ Rf Ha)).
+  pose proof (Had x) as Ax. pose proof (Had z) as Az. unfold dc in Ax, Az.
+  rewrite dom3_x, mem_fin in Ax. rewrite dom3_z, mem_fin in Az.
+  destruct (Z_lt_le_dec v 3) as [Hlt|Hle]; auto. exfalso.
+  assert (Ex : a x = 3) by lia. assert (Ez : a z = 2) by lia.
+  assert (Ey2 : a y = 2) by (rewrite Hay, Ex, Ez; reflexivity).
+  assert (M2 : mem 2 (C y)) by (rewrite <- Ey2; apply Ha).
+  destruct (fdiv_comp y x z d1 y 2 ltac:(congruence) ltac:(congruence) ltac:(congruence) NC M2)
+    as [_ [b [Hb [[Hb0 Hby] Lb]]]].
+  assert (Hbd := In1 _ Hb). pose proof (Hbd x) as Bx. pose proof (Hbd z) as Bz. unfold dc in Bx, Bz.
+  rewrite dom3_x, mem_fin in Bx. rewrite dom3_z, mem_fin in Bz.
+  assert (Bz2 : b z = 2) by lia. rewrite Bz2 in Hby. unfold floor_div in Hby.
+  pose proof (Z.mul_div_le (b x) 2 ltac:(lia)). lia.
+Qed.
+
+(** Neither order is pointwise stronger than the other: [fdiv] before
+    [cdiv] (C++ [zmul_precise]) keeps [x = -6] on [df] where [cdiv]
+    before [fdiv] removes it, and conversely for [x = 3] on [dc]. *)
+Theorem mul26_orders_incomparable :
+  ~ (forall d, leI (prop_mul26f x y z d) (prop_mul26 x y z d)) /\
+  ~ (forall d, leI (prop_mul26 x y z d) (prop_mul26f x y z d)).
+Proof.
+  split; intros H.
+  - assert (K := df_keep). pose proof (K x) as Kx. rewrite a3_x in Kx.
+    apply (not_leI (prop_mul26f x y z df) (prop_mul26 x y z df) x (-6) (in_dom_nb _ _ K) Kx); [|apply H].
+    intros N Hm. pose proof (mul26_prunes_df (-6) N Hm). lia.
+  - assert (K := dc_keep). pose proof (K x) as Kx. rewrite a3_x in Kx.
+    apply (not_leI (prop_mul26 x y z dc) (prop_mul26f x y z dc) x 3 (in_dom_nb _ _ K) Kx); [|apply H].
+    intros N Hm. pose proof (mul26f_prunes_dc 3 N Hm). lia.
+Qed.
+
+End MulCex.
+
+(** *** The C++ [zmul] is best when [y] or [z] is a constant. *)
+
+Lemma cdiv_mul_pos (t c : Z) : 0 < c -> t <= ceil_div t c * c.
+Proof. intros H. unfold ceil_div. pose proof (Z.mul_div_le (- t) c H). nia. Qed.
+
+Lemma fdiv_mul_pos (t c : Z) : 0 < c -> floor_div t c * c <= t.
+Proof. intros H. unfold floor_div. pose proof (Z.mul_div_le t c H). nia. Qed.
+
+Lemma div_neg_ge (a b : Z) : b < 0 -> a <= b * (a / b).
+Proof. intros H. pose proof (Z.div_mod a b ltac:(lia)). pose proof (Z.mod_neg_bound a b H). lia. Qed.
+
+Lemma cdiv_mul_neg (t c : Z) : c < 0 -> ceil_div t c * c <= t.
+Proof. intros H. unfold ceil_div. pose proof (div_neg_ge (- t) c H). nia. Qed.
+
+Lemma fdiv_mul_neg (t c : Z) : c < 0 -> t <= floor_div t c * c.
+Proof. intros H. unfold floor_div. pose proof (div_neg_ge t c H). nia. Qed.
+
+(** [mulback(X1, K)] with [K] the constant [c <> 0] is exact on [V] when
+    every [t] in [X1] is between two products [u * c] with [u] in [V]. *)
+Lemma mb_exact (X1 V K : itv) (c v : Z) : c <> 0 -> (forall t, mem t K -> t = c) ->
+  (forall t, mem t X1 -> (exists u, mem u V /\ u * c <= t) /\ (exists u, mem u V /\ t <= u * c)) ->
+  mem v V -> Mset X1 K v ->
+  (exists u, mem u V /\ mem (u * c) X1 /\ u <= v) /\ (exists u, mem u V /\ mem (u * c) X1 /\ v <= u).
+Proof.
+  intros Hc HK HX Hv [[t1 [z1 [Ht1 [Hz1 [_ H1]]]]] [t2 [z2 [Ht2 [Hz2 [_ H2]]]]]].
+  apply HK in Hz1. apply HK in Hz2. subst z1 z2.
+  destruct (HX t1 Ht1) as [[ya [Hya Ha]] [yb [Hyb Hb]]].
+  destruct (HX t2 Ht2) as [[ya' [Hya' Ha']] [yb' [Hyb' Hb']]].
+  destruct (Z_lt_ge_dec 0 c) as [Hp|Hn].
+  - pose proof (cdiv_mul_pos t1 c Hp). pose proof (fdiv_mul_pos t2 c Hp). split.
+    + exists (ceil_div t1 c). split; [|split; [|lia]].
+      * apply (mem_conv ya v); auto; nia.
+      * apply (mem_conv t1 t2); auto; nia.
+    + exists (floor_div t2 c). split; [|split; [|lia]].
+      * apply (mem_conv v yb'); auto; nia.
+      * apply (mem_conv t1 t2); auto; nia.
+  - assert (Hn' : c < 0) by lia.
+    pose proof (cdiv_mul_neg t1 c Hn'). pose proof (fdiv_mul_neg t2 c Hn'). split.
+    + exists (ceil_div t1 c). split; [|split; [|lia]].
+      * apply (mem_conv yb v); auto; nia.
+      * apply (mem_conv t2 t1); auto; nia.
+    + exists (floor_div t2 c). split; [|split; [|lia]].
+      * apply (mem_conv v ya'); auto; nia.
+      * apply (mem_conv t2 t1); auto; nia.
+Qed.
+
+(** The refinement of the non-constant factor [V] by [mulback(X1, K)] is exact. *)
+Lemma vstep (X1 V K : itv) (c v : Z) : (forall t, mem t K -> t = c) ->
+  isbot X1 = false -> isbot K = false ->
+  (forall t, mem t X1 -> (exists u, mem u V /\ u * c <= t) /\ (exists u, mem u V /\ t <= u * c)) ->
+  mem v V -> mem v (mulback X1 K) ->
+  (exists u, mem u V /\ mem (u * c) X1 /\ u <= v) /\ (exists u, mem u V /\ mem (u * c) X1 /\ v <= u).
+Proof.
+  intros HK N1 NK HX Hv Hm. apply mem_mulback in Hm; auto.
+  destruct (Z.eq_dec c 0) as [->|Hc].
+  - assert (H0 : mem 0 X1).
+    { apply isbot_false_iff in N1. destruct N1 as [t Ht].
+      destruct (HX t Ht) as [[u [_ Hu]] [u' [_ Hu']]]. replace 0 with t by lia. exact Ht. }
+    split; exists v; (split; [auto|split; [rewrite Z.mul_0_r; auto|lia]]).
+  - destruct Hm as [[_ H0]|Hm]; [apply HK in H0; lia|].
+    apply (mb_exact X1 V K c v); auto.
+Qed.
+
+(** The last refinement of [x] by [y * z] keeps the hull of [u * c] over the solutions. *)
+Lemma x_hull (IV IK : itv) (c v : Z) (G : Z -> Prop) : (forall t, mem t IK -> t = c) ->
+  isbot IV = false -> isbot IK = false ->
+  (forall u0, mem u0 IV -> (exists u, G u /\ u <= u0) /\ (exists u, G u /\ u0 <= u)) ->
+  mem v (imul IV IK) \/ mem v (imul IK IV) ->
+  (exists u, G u /\ u * c <= v) /\ (exists u, G u /\ v <= u * c).
+Proof.
+  intros HK NV NK KV Hv.
+  assert (W : exists u1 u2, mem u1 IV /\ mem u2 IV /\ u1 * c <= v /\ v <= u2 * c).
+  { destruct Hv as [Hv|Hv]; apply imul_mem in Hv; auto;
+      destruct Hv as [[p1 [q1 [Hp1 [Hq1 H1]]]] [p2 [q2 [Hp2 [Hq2 H2]]]]].
+    - apply HK in Hq1. apply HK in Hq2. rewrite Hq1 in H1. rewrite Hq2 in H2.
+      exists p1, p2. auto.
+    - apply HK in Hp1. apply HK in Hp2. rewrite Hp1 in H1. rewrite Hp2 in H2.
+      exists q1, q2. split; [|split; [|split]]; auto; nia. }
+  destruct W as [u1 [u2 [H1 [H2 [L1 L2]]]]].
+  destruct (KV u1 H1) as [[a [Ga Ha]] [b [Gb Hb]]].
+  destruct (KV u2 H2) as [[a' [Ga' Ha']] [b' [Gb' Hb']]].
+  destruct (Z_le_gt_dec 0 c).
+  - split; [exists a|exists b']; split; auto; nia.
+  - split; [exists b|exists a']; split; auto; nia.
+Qed.
+
+Lemma mem_meet_l (v : Z) (i j : itv) : mem v (imeet i j) -> mem v i.
+Proof. rewrite mem_meet. tauto. Qed.
+
+Lemma mem_meet_r (v : Z) (i j : itv) : mem v (imeet i j) -> mem v j.
+Proof. rewrite mem_meet. tauto. Qed.
+
+Lemma isbot_meet_l (i j : itv) : isbot (imeet i j) = false -> isbot i = false.
+Proof.
+  rewrite !isbot_false_iff. intros [v Hv]. exists v. eapply mem_meet_l; eauto.
+Qed.
+
+(** The C++ [zmul] ([I^2007] followed by [x <- x meet y * z]) is the best
+    propagator of [x = y * z] on every domain where [y] or [z] has a single
+    value [c]. *)
+Theorem mul_const_best (x y z : X) (c : Z) : x <> y -> x <> z -> y <> z -> forall d,
+  (forall t, mem t (d y) -> t = c) \/ (forall t, mem t (d z) -> t = c) ->
+  eqvI (prop_mulcpp x y z d) (best_I (mkC x OMul y z) d).
+Proof.
+  intros Hxy Hxz Hyz d Hc.
+  destruct (claim_20_mul07 x y z Hxy Hxz Hyz) as [S _].
+  assert (S0 : forall a, in_dom a d -> a x = a y * a z -> in_dom a (prop_mul07 x y z d)).
+  { intros a Ha HR. exact (proj2 (sound_at_iff (rel (mkC x OMul y z)) d _) (S d) a Ha HR). }
+  rewrite best_I_bestR. apply is_best_iff. unfold prop_mulcpp.
+  set (e0 := prop_mul07 x y z d) in *.
+  split.
+  { intros a Ha HR. unfold rel in HR; cbn [cx cop cy cz rel_op] in HR.
+    assert (A := S0 a Ha HR). apply rfd_sound; auto. rewrite HR. apply imul_sound; auto. }
+  change (complete_at (R3 (fun u v w => u = v * w) x y z) d (rfd e0 x (imul (e0 y) (e0 z)) (fun d => d))).
+  assert (Hred : leI (rfd e0 x (imul (e0 y) (e0 z)) (fun d => d)) d).
+  { eapply leI_trans; [apply rfd_red; intros; apply leI_refl|]. unfold e0, prop_mul07. apply prop3_red. }
+  intros He.
+  destruct (isbot (imeet (e0 x) (imul (e0 y) (e0 z)))) eqn:E4.
+  { exfalso. rewrite (rfd_bot _ _ _ _ E4) in He. discriminate. }
+  assert (Hd := leI_nb _ _ Hred He).
+  rewrite rfd_nb_eq in He, Hred |- * by exact E4. cbv beta in He, Hred |- *.
+  assert (N0 : isbotI e0 = false).
+  { rewrite isbotI_false in He |- *. intros w. destruct (X_eq_dec w x) as [->|Hw].
+    - apply isbot_false_iff in E4. destruct E4 as [v Hv]. apply isbot_false_iff. exists v.
+      eapply mem_meet_l; eauto.
+    - specialize (He w). rewrite upd_neq in He by auto. exact He. }
+  destruct (prop3_spec x _ y _ z _ d Hxy Hxz Hyz N0)
+    as [I1 [I2 [I3 [D1 [D2 [D3 [N1 [N2 [N3 [Ex [Ey [Ez Ho]]]]]]]]]]]].
+  assert (Ex' : e0 x = I1) by exact Ex. assert (Ey' : e0 y = I2) by exact Ey.
+  assert (Ez' : e0 z = I3) by exact Ez.
+  assert (Ho' : forall w, w <> x -> w <> y -> w <> z -> e0 w = d w) by exact Ho.
+  cbv beta in D1, D2, D3.
+  rewrite upd_eq, (upd_neq d x z I1) in D2 by auto.
+  rewrite (upd_neq (upd d x I1) y x I2) in D3 by auto. rewrite !upd_eq in D3.
+  rewrite Ex', Ey', Ez' in E4, Hred, He |- *.
+  set (I4 := imeet I1 (imul I2 I3)) in *.
+  assert (NY : isbot (d y) = false) by (rewrite D2 in N2; eapply isbot_meet_l; eauto).
+  assert (NZ : isbot (d z) = false) by (rewrite D3 in N3; eapply isbot_meet_l; eauto).
+  assert (Hpick : forall i, isbot i = false -> exists v, mem v i) by (intros i; apply isbot_false_iff).
+  (* Building a solution from [(vx, vy, vz)]. *)
+  assert (Sol : forall vx vy vz, mem vx I1 -> mem vy (d y) -> mem vz (d z) -> vx = vy * vz ->
+             exists a, in_dom a d /\ R3 (fun u v w => u = v * w) x y z a /\
+                       a x = vx /\ a y = vy /\ a z = vz).
+  { intros vx vy vz H1 H2 H3 H4. rewrite D1 in H1.
+    apply (sol3 _ x y z d vx vy vz); auto. eapply mem_meet_l; eauto. }
+  assert (Oth : isbotI (upd e0 x I4) = false -> forall w, w <> x -> w <> y -> w <> z -> upd e0 x I4 w = d w).
+  { intros _ w H1 H2 H3. rewrite upd_neq by auto. apply Ho'; auto. }
+  assert (HI2 : forall t, mem t I2 -> mem t (d y)) by (intros t Ht; rewrite D2 in Ht; eapply mem_meet_l; eauto).
+  assert (HI3 : forall t, mem t I3 -> mem t (d z)) by (intros t Ht; rewrite D3 in Ht; eapply mem_meet_l; eauto).
+  destruct Hc as [HY|HZ].
+  - (* [y] constant: [I2] is [{c}] and [z] is refined exactly to [I3]. *)
+    assert (HX1 : forall t, mem t I1 -> (exists u, mem u (d z) /\ u * c <= t) /\
+                                            (exists u, mem u (d z) /\ t <= u * c))
+           by (intros t Ht; rewrite D1 in Ht; apply mem_meet_r in Ht; apply imul_mem in Ht; auto;
+               destruct Ht as [[p1 [q1 [Hp1 [Hq1 H1]]]] [p2 [q2 [Hp2 [Hq2 H2]]]]];
+               apply HY in Hp1; apply HY in Hp2; rewrite Hp1 in H1; rewrite Hp2 in H2;
+               split; [exists q1|exists q2]; split; auto; nia).
+    assert (KV : forall v, mem v I3 ->
+                  (exists u, (mem u (d z) /\ mem (u * c) I1) /\ u <= v) /\
+                  (exists u, (mem u (d z) /\ mem (u * c) I1) /\ v <= u))
+           by (intros v0 Hv0; rewrite D3 in Hv0; rewrite mem_meet in Hv0; destruct Hv0 as [Hv1 Hv2];
+               destruct (vstep I1 (d z) I2 c v0 (fun t Ht => HY t (HI2 t Ht)) N1 N2 HX1 Hv1 Hv2)
+                 as [[u [A [B C]]] [u' [A' [B' C']]]];
+               split; [exists u|exists u']; auto).
+    assert (Hcy : mem c (d y))
+           by (destruct (Hpick _ NY) as [t Ht]; rewrite <- (HY t Ht); exact Ht).
+    assert (G : forall u, mem u (d z) /\ mem (u * c) I1 ->
+                  exists a, in_dom a d /\ R3 (fun u v w => u = v * w) x y z a /\
+                            a x = u * c /\ a y = c /\ a z = u)
+           by (intros u [Hu Huc]; apply Sol; auto; lia).
+    revert He. refine (complete_at_intro _ x y z d _ Hred Oth _ _ _); intros _ v Hv;
+      [rewrite upd_eq in Hv; unfold I4 in Hv; apply mem_meet_r in Hv
+      |rewrite upd_neq, Ey' in Hv by auto|rewrite upd_neq, Ez' in Hv by auto].
+    + destruct (x_hull I3 I2 c v (fun u => mem u (d z) /\ mem (u * c) I1)
+                  (fun t Ht => HY t (HI2 t Ht)) N3 N2 KV (or_intror Hv)) as [[u [Gu Hu]] [u' [Gu' Hu']]].
+      destruct (G u Gu) as [a [Ha [HR [Ax _]]]]. destruct (G u' Gu') as [a' [Ha' [HR' [Ax' _]]]].
+      split; [exists a|exists a']; (split; [auto|split; [auto|lia]]).
+    + assert (E : v = c) by (apply HY, HI2, Hv).
+      destruct (Hpick _ N3) as [t Ht]. destruct (KV t Ht) as [[u [Gu _]] _].
+      destruct (G u Gu) as [a [Ha [HR [_ [Ay _]]]]].
+      split; exists a; (split; [auto|split; [auto|lia]]).
+    + destruct (KV v Hv) as [[u [Gu Hu]] [u' [Gu' Hu']]].
+      destruct (G u Gu) as [a [Ha [HR [_ [_ Az]]]]]. destruct (G u' Gu') as [a' [Ha' [HR' [_ [_ Az']]]]].
+      split; [exists a|exists a']; (split; [auto|split; [auto|lia]]).
+  - (* [z] constant: [I3] is [{c}] and [y] is refined exactly to [I2]. *)
+    assert (HX1 : forall t, mem t I1 -> (exists u, mem u (d y) /\ u * c <= t) /\
+                                            (exists u, mem u (d y) /\ t <= u * c))
+           by (intros t Ht; rewrite D1 in Ht; apply mem_meet_r in Ht; apply imul_mem in Ht; auto;
+               destruct Ht as [[p1 [q1 [Hp1 [Hq1 H1]]]] [p2 [q2 [Hp2 [Hq2 H2]]]]];
+               apply HZ in Hq1; apply HZ in Hq2; rewrite Hq1 in H1; rewrite Hq2 in H2;
+               split; [exists p1|exists p2]; split; auto; nia).
+    assert (KV : forall v, mem v I2 ->
+                  (exists u, (mem u (d y) /\ mem (u * c) I1) /\ u <= v) /\
+                  (exists u, (mem u (d y) /\ mem (u * c) I1) /\ v <= u))
+           by (intros v0 Hv0; rewrite D2 in Hv0; rewrite mem_meet in Hv0; destruct Hv0 as [Hv1 Hv2];
+               destruct (vstep I1 (d y) (d z) c v0 HZ N1 NZ HX1 Hv1 Hv2)
+                 as [[u [A [B C]]] [u' [A' [B' C']]]];
+               split; [exists u|exists u']; auto).
+    assert (Hcz : mem c (d z))
+           by (destruct (Hpick _ NZ) as [t Ht]; rewrite <- (HZ t Ht); exact Ht).
+    assert (G : forall u, mem u (d y) /\ mem (u * c) I1 ->
+                  exists a, in_dom a d /\ R3 (fun u v w => u = v * w) x y z a /\
+                            a x = u * c /\ a y = u /\ a z = c)
+           by (intros u [Hu Huc]; apply Sol; auto).
+    revert He. refine (complete_at_intro _ x y z d _ Hred Oth _ _ _); intros _ v Hv;
+      [rewrite upd_eq in Hv; unfold I4 in Hv; apply mem_meet_r in Hv
+      |rewrite upd_neq, Ey' in Hv by auto|rewrite upd_neq, Ez' in Hv by auto].
+    + destruct (x_hull I2 I3 c v (fun u => mem u (d y) /\ mem (u * c) I1)
+                  (fun t Ht => HZ t (HI3 t Ht)) N2 N3 KV (or_introl Hv)) as [[u [Gu Hu]] [u' [Gu' Hu']]].
+      destruct (G u Gu) as [a [Ha [HR [Ax _]]]]. destruct (G u' Gu') as [a' [Ha' [HR' [Ax' _]]]].
+      split; [exists a|exists a']; (split; [auto|split; [auto|lia]]).
+    + destruct (KV v Hv) as [[u [Gu Hu]] [u' [Gu' Hu']]].
+      destruct (G u Gu) as [a [Ha [HR [_ [Ay _]]]]]. destruct (G u' Gu') as [a' [Ha' [HR' [_ [Ay' _]]]]].
+      split; [exists a|exists a']; (split; [auto|split; [auto|lia]]).
+    + assert (E : v = c) by (apply HZ, HI3, Hv).
+      destruct (Hpick _ N2) as [t Ht]. destruct (KV t Ht) as [[u [Gu _]] _].
+      destruct (G u Gu) as [a [Ha [HR [_ [_ Az]]]]].
+      split; exists a; (split; [auto|split; [auto|lia]]).
+Qed.
+
+(* ------------------------------------------------------------------ *)
+(** ** [I^2026] with the C++ order ([fdiv] before [cdiv]): best cases *)
+
+(** C++ [zmul_precise] followed by [x <- x meet y * z]. *)
+Definition prop_mul26fp (x y z : X) (d : dom) : dom :=
+  rfd (prop_mul26f x y z d) x (imul (prop_mul26f x y z d y) (prop_mul26f x y z d z)) (fun d => d).
+
+Section MulMore.
+Variables x y z : X.
+Hypothesis Hxy : x <> y.
+Hypothesis Hxz : x <> z.
+Hypothesis Hyz : y <> z.
+
+Definition Rm : Asn -> Prop := R3 (fun u v w => u = v * w) x y z.
+
+Lemma mul26f_sound_at (d : dom) (a : Asn) :
+  in_dom a d -> a x = a y * a z -> in_dom a (prop_mul26f x y z d).
+Proof.
+  intros Ha Hax. unfold prop_mul26f. apply rfd_sound; auto.
+  { rewrite Hax. apply imul_sound; auto. }
+  intros Ha1. set (d1 := upd d x (imeet (d x) (imul (d y) (d z)))) in *.
+  assert (Ha2 : in_dom a (cond_step (fun d => notin 0 (d x) || notin 0 (d z))
+                 (fun d => prop_cdiv y x z (prop_fdiv y x z d)) d1)).
+  { unfold cond_step. destruct (notin 0 (d1 x) || notin 0 (d1 z)) eqn:Ec; auto.
+    assert (Hz : a z <> 0).
+    { intros Hz0. apply orb_true_iff in Ec. destruct Ec as [Ec|Ec]; apply notin_spec in Ec;
+        apply Ec; [replace 0 with (a x) by lia|rewrite <- Hz0]; apply Ha1. }
+    destruct (proj1 (claim_18_mul_cdiv_fdiv (a x) (a y) (a z) Hz) Hax) as [Hc Hf].
+    apply (proj1 (prop_cdiv_best y x z _ (not_eq_sym Hxy) Hyz Hxz)); [|split; auto].
+    apply (proj1 (prop_fdiv_best y x z _ (not_eq_sym Hxy) Hyz Hxz)); [auto|split; auto]. }
+  set (d2 := cond_step _ _ d1) in *. unfold cond_step at 1.
+  destruct (notin 0 (d2 x) || notin 0 (d2 y)) eqn:Ec; auto.
+  assert (Hy : a y <> 0).
+  { intros Hy0. apply orb_true_iff in Ec. destruct Ec as [Ec|Ec]; apply notin_spec in Ec;
+      apply Ec; [replace 0 with (a x) by lia|rewrite <- Hy0]; apply Ha2. }
+  assert (Hax' : a x = a z * a y) by lia.
+  destruct (proj1 (claim_18_mul_cdiv_fdiv (a x) (a z) (a y) Hy) Hax') as [Hc Hf].
+  apply (proj1 (prop_cdiv_best z x y _ (not_eq_sym Hxz) (not_eq_sym Hyz) Hxy)); [|split; auto].
+  apply (proj1 (prop_fdiv_best z x y _ (not_eq_sym Hxz) (not_eq_sym Hyz) Hxy)); [auto|split; auto].
+Qed.
+
+Lemma hs_of (d : dom) (w : X) (v : Z) (a a' : Asn) : in_dom a d -> Rm a -> a w <= v ->
+  in_dom a' d -> Rm a' -> v <= a' w -> hull_sol Rm d w v.
+Proof. intros. split; [exists a|exists a']; auto. Qed.
+
+Lemma hull_other (d : dom) (w : X) (v : Z) : w <> x -> w <> y -> w <> z -> mem v (d w) ->
+  (exists a, in_dom a d /\ Rm a) -> hull_sol Rm d w v.
+Proof.
+  intros H1 H2 H3 Hv [a [Ha HR]]. apply (hull_of_sol _ _ _ _ (asn_upd a w v)).
+  - intros u. unfold asn_upd. destruct (X_eq_dec u w); subst; auto.
+  - unfold Rm, R3, asn_upd in *. destruct (X_eq_dec x w); [congruence|].
+    destruct (X_eq_dec y w); [congruence|]. destruct (X_eq_dec z w); [congruence|]. exact HR.
+  - unfold asn_upd. destruct (X_eq_dec w w); congruence.
+Qed.
+
+(** A solution from values of [x], of the factor [b] and of the factor [o]. *)
+Lemma sol_bo (b o : X) (d : dom) (vx vb vo : Z) : (b = y /\ o = z) \/ (b = z /\ o = y) ->
+  isbotI d = false -> mem vx (d x) -> mem vb (d b) -> mem vo (d o) -> vx = vb * vo ->
+  exists a, in_dom a d /\ Rm a /\ a x = vx /\ a b = vb /\ a o = vo.
+Proof.
+  intros [[-> ->]|[-> ->]] Hd Hx Hb Ho E.
+  - destruct (sol3 (fun u v w => u = v * w) x y z d vx vb vo) as [a [Ha [HR [E1 [E2 E3]]]]]; auto.
+    exists a. unfold Rm. auto.
+  - destruct (sol3 (fun u v w => u = v * w) x y z d vx vo vb) as [a [Ha [HR [E1 [E2 E3]]]]]; auto.
+    + cbv beta. lia.
+    + exists a. unfold Rm. auto.
+Qed.
+
+Lemma fdiv_eq1 (a b : Z) : b <> 0 -> floor_div a b = 1 ->
+  (0 < b -> b <= a < 2 * b) /\ (b < 0 -> 2 * b < a <= b).
+Proof.
+  intros Hb E. unfold floor_div in E. pose proof (Z.div_mod a b Hb) as D. rewrite E in D.
+  split; intros Hs.
+  - pose proof (Z.mod_pos_bound a b Hs). lia.
+  - pose proof (Z.mod_neg_bound a b Hs). lia.
+Qed.
+
+Lemma cdiv_ge1_pos (a b : Z) : 0 < b -> 0 < a -> 1 <= ceil_div a b.
+Proof. intros Hb Ha. pose proof (cdiv_mul_pos a b Hb). nia. Qed.
+
+Lemma cdiv_ge1_neg (a b : Z) : b < 0 -> a < 0 -> 1 <= ceil_div a b.
+Proof. intros Hb Ha. pose proof (cdiv_mul_neg a b Hb). nia. Qed.
+
+Lemma one_sign (Q : itv) (s t : Z) : ~ mem 0 Q -> mem s Q -> mem t Q ->
+  (0 < s -> 0 < t) /\ (s < 0 -> t < 0).
+Proof.
+  intros H0 Hs Ht. split; intros Hs0.
+  - destruct (Z_lt_le_dec 0 t); auto. exfalso. apply H0. apply (mem_conv t s); auto; lia.
+  - destruct (Z_lt_le_dec t 0); auto. exfalso. apply H0. apply (mem_conv s t); auto; lia.
+Qed.
+
+(** If [o] is pseudo-Boolean, every solution of [b = fdiv(x, o)] has
+    [o = 1] and [b = x], hence is a solution of [x = b * o]. *)
+Lemma run_best (b o : X) (d E e : dom) : (b = y /\ o = z) \/ (b = z /\ o = y) ->
+  (forall a, in_dom a E -> in_dom a d) -> (forall t, mem t (E o) -> 0 <= t <= 1) ->
+  leI e (prop_fdiv b x o E) -> isbotI e = false -> forall w v, mem v (e w) -> hull_sol Rm d w v.
+Proof.
+  intros HBO HE Ho He N w v Hv.
+  assert (Hbx : b <> x) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (Hbo : b <> o) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (Hxo : x <> o) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (N' := leI_nb _ _ He N).
+  destruct (fdiv_comp b x o E w v Hbx Hbo Hxo N' (leI_sub _ _ w v He N Hv))
+    as [[a [Ha [Ra La]]] [a' [Ha' [Ra' La']]]].
+  assert (M : forall c, in_dom c E -> c o <> 0 /\ c b = floor_div (c x) (c o) -> Rm c).
+  { intros c Hc [Hc0 Hcb]. pose proof (Ho _ (Hc o)) as Ho1. assert (E1 : c o = 1) by lia.
+    rewrite E1 in Hcb. unfold floor_div in Hcb. rewrite Z.div_1_r in Hcb. unfold Rm, R3.
+    destruct HBO as [[-> ->]|[-> ->]]; rewrite E1; lia. }
+  exact (hs_of d w v a a' (HE _ Ha) (M _ Ha Ra) La (HE _ Ha') (M _ Ha' Ra') La').
+Qed.
+
+(** [0] in [x], [y] and [z] with a pseudo-Boolean factor: the domain
+    after [x <- x meet y * z] is already the best one. *)
+Lemma zero_best (b o : X) (d e : dom) : (b = y /\ o = z) \/ (b = z /\ o = y) ->
+  (forall t, mem t (d b) -> 0 <= t <= 1) -> mem 0 (d y) -> mem 0 (d z) ->
+  mem 0 (imeet (d x) (imul (d y) (d z))) ->
+  leI e (upd d x (imeet (d x) (imul (d y) (d z)))) -> isbotI e = false ->
+  forall w v, mem v (e w) -> hull_sol Rm d w v.
+Proof.
+  intros HBO Hb Y0 Z0 X1 He N w v Hv.
+  assert (N1 := leI_nb _ _ He N). assert (Hd := leI_nb _ _ (leI_upd_meet d x _) N1).
+  assert (X0 : mem 0 (d x)) by (apply mem_meet in X1; tauto).
+  assert (Hv1 := leI_sub _ _ w v He N Hv).
+  assert (Sol : forall vx vy vz, mem vx (d x) -> mem vy (d y) -> mem vz (d z) -> vx = vy * vz ->
+            exists a, in_dom a d /\ Rm a /\ a x = vx /\ a y = vy /\ a z = vz).
+  { intros vx vy vz H1 H2 H3 H4.
+    destruct (sol3 (fun u v w => u = v * w) x y z d vx vy vz) as [a [Ha [HR [E1 [E2 E3]]]]]; auto.
+    exists a. unfold Rm. auto. }
+  destruct (Sol 0 0 0 X0 Y0 Z0 ltac:(lia)) as [a0 [Ha0 [R0 [Ax0 [Ay0 Az0]]]]].
+  destruct (X_eq_dec w x) as [->|Hwx]; [|destruct (X_eq_dec w y) as [->|Hwy];
+    [|destruct (X_eq_dec w z) as [->|Hwz]]].
+  - rewrite upd_eq in Hv1. apply mem_meet in Hv1. destruct Hv1 as [Hvx Hvm].
+    assert (NY : isbot (d y) = false) by (apply isbot_false_iff; eauto).
+    assert (NZ : isbot (d z) = false) by (apply isbot_false_iff; eauto).
+    apply imul_mem in Hvm; auto. destruct Hvm as [[y1 [z1 [Hy1 [Hz1 L1]]]] [y2 [z2 [Hy2 [Hz2 L2]]]]].
+    destruct (Z_lt_le_dec 0 v) as [Pv|Pv]; [|destruct (Z_lt_le_dec v 0) as [Nv|Nv]].
+    + assert (Sv : exists a, in_dom a d /\ Rm a /\ v <= a x).
+      { destruct HBO as [[-> ->]|[-> ->]].
+        - pose proof (Hb _ Hy2). assert (E : y2 = 1) by (destruct (Z.eq_dec y2 0) as [E0|]; [rewrite E0 in *; lia|lia]). rewrite E in Hy2, L2.
+          assert (Hvz : mem v (d z)) by (apply (mem_conv 0 z2); auto; lia).
+          destruct (Sol v 1 v Hvx Hy2 Hvz ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+          exists a. split; auto. split; auto. lia.
+        - pose proof (Hb _ Hz2). assert (E : z2 = 1) by (destruct (Z.eq_dec z2 0) as [E0|]; [rewrite E0 in *; lia|lia]). rewrite E in Hz2, L2.
+          assert (Hvy : mem v (d y)) by (apply (mem_conv 0 y2); auto; lia).
+          destruct (Sol v v 1 Hvx Hvy Hz2 ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+          exists a. split; auto. split; auto. lia. }
+      destruct Sv as [a [Ha [HR Ax]]]. apply (hs_of _ _ _ a0 a); auto; lia.
+    + assert (Sv : exists a, in_dom a d /\ Rm a /\ a x <= v).
+      { destruct HBO as [[-> ->]|[-> ->]].
+        - pose proof (Hb _ Hy1). assert (E : y1 = 1) by (destruct (Z.eq_dec y1 0) as [E0|]; [rewrite E0 in *; lia|lia]). rewrite E in Hy1, L1.
+          assert (Hvz : mem v (d z)) by (apply (mem_conv z1 0); auto; lia).
+          destruct (Sol v 1 v Hvx Hy1 Hvz ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+          exists a. split; auto. split; auto. lia.
+        - pose proof (Hb _ Hz1). assert (E : z1 = 1) by (destruct (Z.eq_dec z1 0) as [E0|]; [rewrite E0 in *; lia|lia]). rewrite E in Hz1, L1.
+          assert (Hvy : mem v (d y)) by (apply (mem_conv y1 0); auto; lia).
+          destruct (Sol v v 1 Hvx Hvy Hz1 ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+          exists a. split; auto. split; auto. lia. }
+      destruct Sv as [a [Ha [HR Ax]]]. apply (hs_of _ _ _ a a0); auto; lia.
+    + apply (hs_of _ _ _ a0 a0); auto; lia.
+  - rewrite upd_neq in Hv1 by auto.
+    destruct (Sol 0 v 0 X0 Hv1 Z0 ltac:(lia)) as [a [Ha [HR [_ [Ay _]]]]].
+    apply (hs_of _ _ _ a a); auto; lia.
+  - rewrite upd_neq in Hv1 by auto.
+    destruct (Sol 0 0 v X0 Y0 Hv1 ltac:(lia)) as [a [Ha [HR [_ [_ Az]]]]].
+    apply (hs_of _ _ _ a a); auto; lia.
+  - rewrite upd_neq in Hv1 by auto. apply hull_other; auto. exists a0. auto.
+Qed.
+
+(** [0] in [x] and in the pseudo-Boolean factor [b], but not in [o]: the
+    best [b = fdiv(x, o)] then [b = cdiv(x, o)] give the best domain. *)
+Lemma hard_best (b o : X) (d e : dom) : (b = y /\ o = z) \/ (b = z /\ o = y) ->
+  (forall t, mem t (d b) -> 0 <= t <= 1) -> mem 0 (d b) -> ~ mem 0 (d o) ->
+  mem 0 (imeet (d x) (imul (d y) (d z))) ->
+  leI e (prop_cdiv b x o (prop_fdiv b x o (upd d x (imeet (d x) (imul (d y) (d z)))))) ->
+  isbotI e = false -> forall w v, mem v (e w) -> hull_sol Rm d w v.
+Proof.
+  intros HBO Hb B0 O0 X1 He N w v Hv.
+  assert (Hbx : b <> x) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (Hbo : b <> o) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (Hxo : x <> o) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  set (I := imul (d y) (d z)) in *.
+  set (d1 := upd d x (imeet (d x) I)) in *.
+  set (D1 := prop_fdiv b x o d1) in *.
+  set (D2 := prop_cdiv b x o D1) in *.
+  assert (R1 : leI D1 d1) by (apply fdiv_red; auto).
+  assert (R2 : leI D2 D1) by (apply cdiv_red; auto).
+  assert (N2 := leI_nb _ _ He N). assert (N1 := leI_nb _ _ R2 N2). assert (N0 := leI_nb _ _ R1 N1).
+  assert (Nd := leI_nb _ _ (leI_upd_meet d x I) N0).
+  assert (In1 : forall a, in_dom a d1 -> in_dom a d) by (intros a; apply leI_in_dom, leI_upd_meet).
+  assert (InD1 : forall a, in_dom a D1 -> in_dom a d1) by (intros a; apply leI_in_dom; auto).
+  assert (d1x : d1 x = imeet (d x) I) by apply upd_eq.
+  assert (d1b : d1 b = d b) by (apply upd_neq; auto).
+  assert (d1o : d1 o = d o) by (apply upd_neq; congruence).
+  assert (X0 : mem 0 (d x)) by (apply mem_meet in X1; tauto).
+  assert (Sol : forall vx vb vo, mem vx (d x) -> mem vb (d b) -> mem vo (d o) -> vx = vb * vo ->
+            exists a, in_dom a d /\ Rm a /\ a x = vx /\ a b = vb /\ a o = vo)
+    by (intros; apply sol_bo; auto).
+  assert (NY : isbot (d y) = false) by (rewrite isbotI_false in Nd; auto).
+  assert (NZ : isbot (d z) = false) by (rewrite isbotI_false in Nd; auto).
+  assert (F1 : forall t, mem t (imeet (d x) I) ->
+            (exists pb qo, mem pb (d b) /\ mem qo (d o) /\ pb * qo <= t) /\
+            (exists pb qo, mem pb (d b) /\ mem qo (d o) /\ t <= pb * qo)).
+  { intros t Ht. apply mem_meet in Ht. destruct Ht as [_ Ht]. unfold I in Ht. apply imul_mem in Ht; auto.
+    destruct Ht as [[y1 [z1 [Hy1 [Hz1 L1]]]] [y2 [z2 [Hy2 [Hz2 L2]]]]].
+    destruct HBO as [[-> ->]|[-> ->]].
+    - split; [exists y1, z1|exists y2, z2]; auto.
+    - split; [exists z1, y1|exists z2, y2]; (split; [auto|split; [auto|nia]]). }
+  assert (Q0 : exists q0, mem q0 (d o)) by (apply isbot_false_iff; rewrite isbotI_false in Nd; auto).
+  destruct Q0 as [q0 Hq0].
+  (* a solution of [b = fdiv(x, o)] with [b = 1] has [x] in [o]. *)
+  assert (F2 : forall c, in_dom c d1 -> c o <> 0 /\ c b = floor_div (c x) (c o) -> c b = 1 ->
+            mem (c x) (d o)).
+  { intros c Hc [Hc0 Hcb] E1. rewrite E1 in Hcb. symmetry in Hcb.
+    destruct (fdiv_eq1 _ _ Hc0 Hcb) as [P1 P2].
+    pose proof (Hc x) as Hcx. rewrite d1x in Hcx. pose proof (Hc o) as Hco. rewrite d1o in Hco.
+    destruct (F1 _ Hcx) as [[pb1 [qo1 [Hp1 [Hq1 L1]]]] [pb2 [qo2 [Hp2 [Hq2 L2]]]]].
+    pose proof (Hb _ Hp1). pose proof (Hb _ Hp2).
+    destruct (Z_lt_le_dec 0 (c o)) as [Po|Po].
+    - assert (S := proj1 (one_sign _ _ _ O0 Hco Hq2) Po). specialize (P1 Po).
+      apply (mem_conv (c o) qo2); auto; nia.
+    - assert (No : c o < 0) by lia. assert (S := proj2 (one_sign _ _ _ O0 Hco Hq1) No).
+      specialize (P2 No). apply (mem_conv qo1 (c o)); auto; nia. }
+  (* [1] in the domain of [b] after [b = fdiv(x, o)] gives a solution with [b = 1]. *)
+  assert (G1 : mem 1 (D1 b) -> exists t, mem t (d x) /\ mem t (d o) /\ mem 1 (d b)).
+  { intros H1. destruct (fdiv_comp b x o d1 b 1 Hbx Hbo Hxo N1 H1) as [_ [c [Hc [Rc Lc]]]].
+    pose proof (Hc b) as Hcb. rewrite d1b in Hcb. pose proof (Hb _ Hcb). assert (E1 : c b = 1) by lia.
+    exists (c x). split; [|split].
+    - pose proof (Hc x) as Hcx. rewrite d1x in Hcx. apply mem_meet in Hcx. tauto.
+    - exact (F2 c Hc Rc E1).
+    - rewrite <- E1. exact Hcb. }
+  assert (Hv2 : mem v (D2 w)) by (apply (leI_sub e D2); auto).
+  assert (Hv1 : mem v (D1 w)) by (apply (leI_sub D2 D1); auto).
+  assert (Hvd1 : mem v (d1 w)) by (apply (leI_sub D1 d1); auto).
+  destruct (Sol 0 0 q0 X0 B0 Hq0 ltac:(lia)) as [a0 [Ha0 [R0 [Ax0 [Ab0 Ao0]]]]].
+  destruct (X_eq_dec w x) as [->|Hwx].
+  { rewrite d1x in Hvd1. pose proof Hvd1 as Hvx. apply mem_meet in Hvx. destruct Hvx as [Hvx _].
+    destruct (F1 _ Hvd1) as [[pb1 [qo1 [Hp1 [Hq1 L1]]]] [pb2 [qo2 [Hp2 [Hq2 L2]]]]].
+    pose proof (Hb _ Hp1). pose proof (Hb _ Hp2).
+    destruct (Z_lt_le_dec 0 q0) as [Pq|Pq].
+    - (* [o] positive: [x >= 0] *)
+      assert (S1 := proj1 (one_sign _ _ _ O0 Hq0 Hq1) Pq).
+      assert (S2 := proj1 (one_sign _ _ _ O0 Hq0 Hq2) Pq).
+      destruct (Z.eq_dec v 0) as [->|Vnz]; [apply (hs_of _ _ _ a0 a0); auto; lia|].
+      assert (Vp : 0 < v) by nia.
+      destruct (cdiv_comp b x o D1 x v Hbx Hbo Hxo N2 Hv2) as [_ [c [Hc [[Hc0 Hcb] Lc]]]].
+      pose proof (InD1 _ Hc) as Hc1. pose proof (Hc1 o) as Hco. rewrite d1o in Hco.
+      assert (Pco := proj1 (one_sign _ _ _ O0 Hq0 Hco) Pq).
+      pose proof (cdiv_ge1_pos (c x) (c o) Pco ltac:(lia)) as G.
+      pose proof (Hc1 b) as Hcb'. rewrite d1b in Hcb'. pose proof (Hb _ Hcb').
+      assert (E1 : c b = 1) by lia.
+      assert (M1 : mem 1 (D1 b)) by (rewrite <- E1; apply Hc).
+      destruct (G1 M1) as [t [Htx [Hto Hb1]]].
+      destruct (Z_le_gt_dec v t) as [Vt|Vt].
+      + destruct (Sol t 1 t Htx Hb1 Hto ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+        apply (hs_of _ _ _ a0 a); auto; lia.
+      + assert (Hvo : mem v (d o)) by (apply (mem_conv t qo2); auto; nia).
+        destruct (Sol v 1 v Hvx Hb1 Hvo ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+        apply (hs_of _ _ _ a0 a); auto; lia.
+    - (* [o] negative: [x <= 0] *)
+      assert (Nq : q0 < 0) by (destruct (Z.eq_dec q0 0) as [->|]; [contradiction|lia]).
+      assert (S1 := proj2 (one_sign _ _ _ O0 Hq0 Hq1) Nq).
+      assert (S2 := proj2 (one_sign _ _ _ O0 Hq0 Hq2) Nq).
+      destruct (Z.eq_dec v 0) as [->|Vnz]; [apply (hs_of _ _ _ a0 a0); auto; lia|].
+      assert (Vn : v < 0) by nia.
+      destruct (cdiv_comp b x o D1 x v Hbx Hbo Hxo N2 Hv2) as [[c [Hc [[Hc0 Hcb] Lc]]] _].
+      pose proof (InD1 _ Hc) as Hc1. pose proof (Hc1 o) as Hco. rewrite d1o in Hco.
+      assert (Nco := proj2 (one_sign _ _ _ O0 Hq0 Hco) Nq).
+      pose proof (cdiv_ge1_neg (c x) (c o) Nco ltac:(lia)) as G.
+      pose proof (Hc1 b) as Hcb'. rewrite d1b in Hcb'. pose proof (Hb _ Hcb').
+      assert (E1 : c b = 1) by lia.
+      assert (M1 : mem 1 (D1 b)) by (rewrite <- E1; apply Hc).
+      destruct (G1 M1) as [t [Htx [Hto Hb1]]].
+      destruct (Z_le_gt_dec t v) as [Vt|Vt].
+      + destruct (Sol t 1 t Htx Hb1 Hto ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+        apply (hs_of _ _ _ a a0); auto; lia.
+      + assert (Hvo : mem v (d o)) by (apply (mem_conv qo1 t); auto; nia).
+        destruct (Sol v 1 v Hvx Hb1 Hvo ltac:(lia)) as [a [Ha [HR [Ax _]]]].
+        apply (hs_of _ _ _ a a0); auto; lia. }
+  destruct (X_eq_dec w o) as [->|Hwo].
+  { rewrite d1o in Hvd1. destruct (Sol 0 0 v X0 B0 Hvd1 ltac:(lia)) as [a [Ha [HR [_ [_ Ao]]]]].
+    apply (hs_of _ _ _ a a); auto; lia. }
+  destruct (X_eq_dec w b) as [->|Hwb].
+  { rewrite d1b in Hvd1. pose proof (Hb _ Hvd1).
+    destruct (Z.eq_dec v 0) as [->|Vnz]; [apply (hs_of _ _ _ a0 a0); auto; lia|].
+    assert (V1 : v = 1) by lia. rewrite V1 in Hv1.
+    destruct (G1 Hv1) as [t [Htx [Hto Hb1]]].
+    destruct (Sol t 1 t Htx Hb1 Hto ltac:(lia)) as [a [Ha [HR [_ [Ab _]]]]].
+    apply (hs_of _ _ _ a0 a); auto; lia. }
+  assert (Hwy : w <> y) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (Hwz : w <> z) by (destruct HBO as [[-> ->]|[-> ->]]; auto).
+  assert (d1w : d1 w = d w) by (apply upd_neq; auto). rewrite d1w in Hvd1.
+  apply hull_other; auto. exists a0. auto.
+Qed.
+
+(** [zmul_precise] (C++ order: [fdiv] before [cdiv]) is the best propagator
+    of [x = y * z] when [y] or [z] is pseudo-Boolean. *)
+Theorem mul26f_bool_best : forall d,
+  (forall t, mem t (d y) -> 0 <= t <= 1) \/ (forall t, mem t (d z) -> 0 <= t <= 1) ->
+  eqvI (prop_mul26f x y z d) (best_I (mkC x OMul y z) d).
+Proof.
+  intros d Hbool. rewrite best_I_bestR. apply is_best_iff. split.
+  { intros a Ha HR. apply mul26f_sound_at; auto. }
+  intros N w v Hv. change (hull_sol Rm d w v). revert w v Hv.
+  unfold prop_mul26f in N |- *.
+  destruct (isbot (imeet (d x) (imul (d y) (d z)))) eqn:E1.
+  { rewrite (rfd_bot d x _ _ E1) in N. discriminate. }
+  rewrite rfd_nb_eq in N |- * by exact E1. cbv beta in N |- *.
+  set (d1 := upd d x (imeet (d x) (imul (d y) (d z)))) in *.
+  assert (Hd1 : forall a, in_dom a d1 -> in_dom a d) by (intros a; apply leI_in_dom, leI_upd_meet).
+  assert (d1x : d1 x = imeet (d x) (imul (d y) (d z))) by apply upd_eq.
+  assert (d1y : d1 y = d y) by (apply upd_neq; auto).
+  assert (d1z : d1 z = d z) by (apply upd_neq; auto).
+  assert (Hzx : z <> x) by auto. assert (Hyx : y <> x) by auto. assert (Hzy : z <> y) by auto.
+  assert (Ry : forall D, leI (prop_cdiv y x z (prop_fdiv y x z D)) (prop_fdiv y x z D))
+    by (intros; apply cdiv_red; auto).
+  assert (Rz : forall D, leI (prop_cdiv z x y (prop_fdiv z x y D)) (prop_fdiv z x y D))
+    by (intros; apply cdiv_red; auto).
+  assert (Ry' : forall D, leI (prop_fdiv y x z D) D) by (intros; apply fdiv_red; auto).
+  assert (Rz' : forall D, leI (prop_fdiv z x y D) D) by (intros; apply fdiv_red; auto).
+  assert (Hqz : (forall t, mem t (d z) -> 0 <= t <= 1) -> forall t, mem t (d1 z) -> 0 <= t <= 1)
+    by (intros H t Ht; rewrite d1z in Ht; auto).
+  assert (Hqy : (forall t, mem t (d y) -> 0 <= t <= 1) -> forall t, mem t (d1 y) -> 0 <= t <= 1)
+    by (intros H t Ht; rewrite d1y in Ht; auto).
+  assert (HYZ : (y = y /\ z = z) \/ (y = z /\ z = y)) by (left; split; reflexivity).
+  assert (HZY : (z = y /\ y = z) \/ (z = z /\ y = y)) by (right; split; reflexivity).
+  unfold cond_step in N |- *.
+  destruct (notin 0 (d1 x) || notin 0 (d1 z)) eqn:Cy.
+  - set (E2 := prop_cdiv y x z (prop_fdiv y x z d1)) in *.
+    assert (LE2 : leI E2 d1) by (eapply leI_trans; [apply Ry|apply Ry']).
+    assert (HE2 : forall a, in_dom a E2 -> in_dom a d) by (intros a Ha; apply Hd1; eapply leI_in_dom; eauto).
+    destruct (notin 0 (E2 x) || notin 0 (E2 y)) eqn:Cz.
+    + assert (NE2 : isbotI E2 = false) by (apply (leI_nb _ _ (leI_trans _ _ _ (Rz E2) (Rz' E2)) N)).
+      destruct Hbool as [HY|HZ].
+      * assert (Hq2 : forall t, mem t (E2 y) -> 0 <= t <= 1)
+          by (intros t Ht; apply HY; rewrite <- d1y; apply (leI_sub E2 d1); auto).
+        exact (run_best z y d E2 _ HZY HE2 Hq2 (Rz E2) N).
+      * exact (run_best y z d d1 _ HYZ Hd1 (Hqz HZ)
+                 (leI_trans _ _ _ (leI_trans _ _ _ (Rz E2) (Rz' E2)) (Ry d1)) N).
+    + apply orb_false_iff in Cz. destruct Cz as [Cx Cyy].
+      apply notin_false in Cx. apply notin_false in Cyy.
+      destruct Hbool as [HY|HZ].
+      * assert (X0 : mem 0 (d1 x)) by (apply (leI_sub E2 d1); auto).
+        assert (Cy' : notin 0 (d1 x) = false) by (apply notin_false; auto).
+        rewrite Cy', orb_false_l, notin_spec, d1z in Cy.
+        assert (Y0 : mem 0 (d y)) by (rewrite <- d1y; apply (leI_sub E2 d1); auto).
+        rewrite d1x in X0.
+        exact (hard_best y z d E2 HYZ HY Y0 Cy X0 (leI_refl E2) N).
+      * exact (run_best y z d d1 _ HYZ Hd1 (Hqz HZ) (Ry d1) N).
+  - apply orb_false_iff in Cy. destruct Cy as [Cx Cz0].
+    apply notin_false in Cx. apply notin_false in Cz0. rewrite d1z in Cz0. rewrite d1x in Cx.
+    destruct (notin 0 (d1 x) || notin 0 (d1 y)) eqn:Cz.
+    + assert (Cx' : notin 0 (d1 x) = false) by (apply notin_false; rewrite d1x; auto).
+      rewrite Cx', orb_false_l, notin_spec, d1y in Cz.
+      destruct Hbool as [HY|HZ].
+      * exact (run_best z y d d1 _ HZY Hd1 (Hqy HY) (Rz d1) N).
+      * exact (hard_best z y d _ HZY HZ Cz0 Cz Cx (leI_refl _) N).
+    + apply orb_false_iff in Cz. destruct Cz as [_ Cy0]. apply notin_false in Cy0. rewrite d1y in Cy0.
+      destruct Hbool as [HY|HZ].
+      * exact (zero_best y z d _ HYZ HY Cy0 Cz0 Cx (leI_refl _) N).
+      * exact (zero_best z y d _ HZY HZ Cy0 Cz0 Cx (leI_refl _) N).
+Qed.
+
+
+(** With [k] the constant [c <> 0], the best [u = fdiv(x, k)] then
+    [u = cdiv(x, k)] keep in [u] only the hull of the values [u0] with
+    [u0 * c] in [x]. *)
+Lemma two_step (u k : X) (d E : dom) (c v : Z) : (u = y /\ k = z) \/ (u = z /\ k = y) -> c <> 0 ->
+  (forall a, in_dom a E -> in_dom a d) -> (forall t, mem t (E k) -> t = c) ->
+  (forall t, mem t (E x) -> (exists u1, mem u1 (d u) /\ u1 * c <= t) /\ (exists u2, mem u2 (d u) /\ t <= u2 * c)) ->
+  isbotI (prop_cdiv u x k (prop_fdiv u x k E)) = false -> mem v (prop_cdiv u x k (prop_fdiv u x k E) u) ->
+  (exists u0, mem u0 (d u) /\ mem (u0 * c) (d x) /\ u0 <= v) /\
+  (exists u0, mem u0 (d u) /\ mem (u0 * c) (d x) /\ v <= u0).
+Proof.
+  intros HUK Hc HE HK HX N Hv.
+  assert (Hux : u <> x) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Huk : u <> k) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Hxk : x <> k) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  set (D1 := prop_fdiv u x k E) in *.
+  assert (R2 : leI (prop_cdiv u x k D1) D1) by (apply cdiv_red; auto).
+  assert (R1 : leI D1 E) by (apply fdiv_red; auto).
+  assert (N1 := leI_nb _ _ R2 N).
+  destruct (cdiv_comp u x k D1 u v Hux Huk Hxk N Hv) as [[a [Ha [[Ha0 Hau] La]]] _].
+  assert (Hv1 := leI_sub _ _ u v R2 N Hv).
+  destruct (fdiv_comp u x k E u v Hux Huk Hxk N1 Hv1) as [_ [b [Hb [[Hb0 Hbu] Lb]]]].
+  assert (HaE : in_dom a E) by (eapply leI_in_dom; eauto).
+  assert (Ak : a k = c) by (apply HK, HaE). assert (Bk : b k = c) by (apply HK, Hb).
+  rewrite Ak in Hau. rewrite Bk in Hbu.
+  assert (Ax : mem (a x) (d x)) by (apply HE, HaE).
+  assert (Bx : mem (b x) (d x)) by (apply HE, Hb).
+  assert (Bu : mem (b u) (d u)) by (apply HE, Hb).
+  destruct (HX (a x) (HaE x)) as [[u1 [Hu1 L1]] [u2 [Hu2 L2]]].
+  destruct (Z_lt_ge_dec 0 c) as [Pc|Nc].
+  - pose proof (cdiv_mul_pos (a x) c Pc) as Ca. pose proof (fdiv_mul_pos (b x) c Pc) as Fb.
+    rewrite <- Hau in Ca. rewrite <- Hbu in Fb. split.
+    + exists (a u). split; [|split; [|lia]].
+      * apply (mem_conv u1 (b u)); auto; nia.
+      * apply (mem_conv (a x) (b x)); auto; nia.
+    + exists (b u). split; [auto|split; [|lia]]. apply (mem_conv (a x) (b x)); auto; nia.
+  - assert (Nc' : c < 0) by lia.
+    pose proof (cdiv_mul_neg (a x) c Nc') as Ca. pose proof (fdiv_mul_neg (b x) c Nc') as Fb.
+    rewrite <- Hau in Ca. rewrite <- Hbu in Fb. split.
+    + exists (a u). split; [|split; [|lia]].
+      * apply (mem_conv u2 (b u)); auto; nia.
+      * apply (mem_conv (b x) (a x)); auto; nia.
+    + exists (b u). split; [auto|split; [|lia]]. apply (mem_conv (b x) (a x)); auto; nia.
+Qed.
+
+(** If [u] is refined exactly (as above) and [k] is the constant [c], the
+    last projection [x <- x meet y * z] gives the best domain. *)
+Lemma finish_const (u k : X) (d e0 : dom) (c : Z) : (u = y /\ k = z) \/ (u = z /\ k = y) ->
+  isbotI e0 = false -> leI e0 d -> (forall t, mem t (d k) -> t = c) ->
+  (forall v0, mem v0 (e0 u) -> (exists u0, mem u0 (d u) /\ mem (u0 * c) (d x) /\ u0 <= v0) /\
+                               (exists u0, mem u0 (d u) /\ mem (u0 * c) (d x) /\ v0 <= u0)) ->
+  forall w v, mem v (upd e0 x (imeet (e0 x) (imul (e0 y) (e0 z))) w) -> hull_sol Rm d w v.
+Proof.
+  intros HUK N0 L0 HK KV w v Hv.
+  assert (Hux : u <> x) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Hkx : k <> x) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Huk : u <> k) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Nd := leI_nb _ _ L0 N0).
+  assert (Hck : mem c (d k)).
+  { rewrite isbotI_false in Nd. destruct (proj1 (isbot_false_iff _) (Nd k)) as [t Ht].
+    rewrite <- (HK t Ht). exact Ht. }
+  assert (G : forall u0, mem u0 (d u) /\ mem (u0 * c) (d x) ->
+            exists a, in_dom a d /\ Rm a /\ a x = u0 * c /\ a u = u0 /\ a k = c)
+    by (intros u0 [H1 H2]; apply sol_bo; auto).
+  assert (Nu : isbot (e0 u) = false) by (rewrite isbotI_false in N0; auto).
+  assert (Nk : isbot (e0 k) = false) by (rewrite isbotI_false in N0; auto).
+  assert (HKe : forall t, mem t (e0 k) -> t = c) by (intros t Ht; apply HK, (leI_sub e0 d); auto).
+  destruct (proj1 (isbot_false_iff _) Nu) as [t0 Ht0].
+  destruct (KV t0 Ht0) as [[u0 [G0 [G0' _]]] _]. destruct (G u0 (conj G0 G0')) as [a0 [Ha0 [R0 [Ax0 [Au0 Ak0]]]]].
+  destruct (X_eq_dec w x) as [->|Hwx].
+  { rewrite upd_eq in Hv. apply mem_meet in Hv. destruct Hv as [_ Hv].
+    assert (Hv' : mem v (imul (e0 u) (e0 k)) \/ mem v (imul (e0 k) (e0 u)))
+      by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+    destruct (x_hull (e0 u) (e0 k) c v (fun u0 => mem u0 (d u) /\ mem (u0 * c) (d x)) HKe Nu Nk
+                (fun u1 H1 => let (P, Q) := KV u1 H1 in
+                   conj (let (w1, H) := P in ex_intro _ w1 (let (A, B) := H in let (C, D) := B in conj (conj A C) D))
+                        (let (w1, H) := Q in ex_intro _ w1 (let (A, B) := H in let (C, D) := B in conj (conj A C) D)))
+                Hv') as [[u1 [G1 L1]] [u2 [G2 L2]]].
+    destruct (G u1 G1) as [a [Ha [HR [Ax _]]]]. destruct (G u2 G2) as [a' [Ha' [HR' [Ax' _]]]].
+    apply (hs_of _ _ _ a a'); auto; lia. }
+  rewrite upd_neq in Hv by auto.
+  destruct (X_eq_dec w u) as [->|Hwu].
+  { destruct (KV v Hv) as [[u1 [G1 [G1' L1]]] [u2 [G2 [G2' L2]]]].
+    destruct (G u1 (conj G1 G1')) as [a [Ha [HR [_ [Au _]]]]].
+    destruct (G u2 (conj G2 G2')) as [a' [Ha' [HR' [_ [Au' _]]]]].
+    apply (hs_of _ _ _ a a'); auto; lia. }
+  destruct (X_eq_dec w k) as [->|Hwk].
+  { assert (E : v = c) by auto. apply (hs_of _ _ _ a0 a0); auto; lia. }
+  assert (Hwy : w <> y) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Hwz : w <> z) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  apply hull_other; auto; [apply (leI_sub e0 d); auto|exists a0; auto].
+Qed.
+
+(** The constant [0]: every solution has [x = 0], and the domain after
+    [x <- x meet y * z] is already the best one. *)
+Lemma zero_const (u k : X) (d e : dom) : (u = y /\ k = z) \/ (u = z /\ k = y) ->
+  (forall t, mem t (d k) -> t = 0) ->
+  leI e (upd d x (imeet (d x) (imul (d y) (d z)))) -> isbotI e = false ->
+  forall w v, mem v (e w) -> hull_sol Rm d w v.
+Proof.
+  intros HUK HK He N w v Hv.
+  assert (Hux : u <> x) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Hkx : k <> x) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (N1 := leI_nb _ _ He N). assert (Nd := leI_nb _ _ (leI_upd_meet d x _) N1).
+  assert (NY : isbot (d y) = false) by (rewrite isbotI_false in Nd; auto).
+  assert (NZ : isbot (d z) = false) by (rewrite isbotI_false in Nd; auto).
+  assert (Hv1 := leI_sub _ _ w v He N Hv).
+  (* [x] is [0] in [x meet y * z] *)
+  assert (X1 : forall t, mem t (imeet (d x) (imul (d y) (d z))) -> t = 0 /\ mem t (d x)).
+  { intros t Ht. apply mem_meet in Ht. destruct Ht as [Htx Ht]. split; auto. apply imul_mem in Ht; auto.
+    destruct Ht as [[y1 [z1 [Hy1 [Hz1 L1]]]] [y2 [z2 [Hy2 [Hz2 L2]]]]].
+    destruct HUK as [[-> ->]|[-> ->]].
+    - apply HK in Hz1. apply HK in Hz2. subst z1 z2. lia.
+    - apply HK in Hy1. apply HK in Hy2. subst y1 y2. lia. }
+  assert (N1x : isbot (imeet (d x) (imul (d y) (d z))) = false).
+  { rewrite isbotI_false in N1. pose proof (N1 x) as H. rewrite upd_eq in H. exact H. }
+  destruct (proj1 (isbot_false_iff _) N1x) as [t0 Ht0]. destruct (X1 t0 Ht0) as [E0 X0]. rewrite E0 in X0.
+  assert (Hk0 : mem 0 (d k)).
+  { rewrite isbotI_false in Nd. destruct (proj1 (isbot_false_iff _) (Nd k)) as [t Ht].
+    rewrite <- (HK t Ht). exact Ht. }
+  assert (Sol : forall vu, mem vu (d u) -> exists a, in_dom a d /\ Rm a /\ a x = 0 /\ a u = vu /\ a k = 0)
+    by (intros vu Hvu; apply sol_bo; auto; lia).
+  destruct (proj1 (isbot_false_iff (d u)) ltac:(rewrite isbotI_false in Nd; auto)) as [u0 Hu0].
+  destruct (Sol u0 Hu0) as [a0 [Ha0 [R0 [Ax0 [Au0 Ak0]]]]].
+  destruct (X_eq_dec w x) as [->|Hwx].
+  { rewrite upd_eq in Hv1. destruct (X1 v Hv1) as [-> _]. apply (hs_of _ _ _ a0 a0); auto; lia. }
+  rewrite upd_neq in Hv1 by auto.
+  destruct (X_eq_dec w u) as [->|Hwu].
+  { destruct (Sol v Hv1) as [a [Ha [HR [_ [Au _]]]]]. apply (hs_of _ _ _ a a); auto; lia. }
+  destruct (X_eq_dec w k) as [->|Hwk].
+  { assert (E : v = 0) by auto. apply (hs_of _ _ _ a0 a0); auto; lia. }
+  assert (Hwy : w <> y) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  assert (Hwz : w <> z) by (destruct HUK as [[-> ->]|[-> ->]]; auto).
+  apply hull_other; auto. exists a0; auto.
+Qed.
+
+(** [zmul_precise] (C++ order: [fdiv] before [cdiv]) followed by
+    [x <- x meet y * z] is the best propagator of [x = y * z] when [y] or
+    [z] has a single value [c]. *)
+Theorem mul26fp_const_best (c : Z) : forall d,
+  (forall t, mem t (d y) -> t = c) \/ (forall t, mem t (d z) -> t = c) ->
+  eqvI (prop_mul26fp x y z d) (best_I (mkC x OMul y z) d).
+Proof.
+  intros d Hc. rewrite best_I_bestR. apply is_best_iff. unfold prop_mul26fp. split.
+  { intros a Ha HR. unfold rel in HR; cbn [cx cop cy cz rel_op] in HR.
+    assert (A := mul26f_sound_at d a Ha HR). apply rfd_sound; auto. rewrite HR. apply imul_sound; auto. }
+  intros N w v Hv. change (hull_sol Rm d w v). revert w v Hv.
+  set (e0 := prop_mul26f x y z d) in *.
+  destruct (isbot (imeet (e0 x) (imul (e0 y) (e0 z)))) eqn:E4.
+  { rewrite (rfd_bot e0 x _ _ E4) in N. discriminate. }
+  rewrite rfd_nb_eq in N |- * by exact E4. cbv beta in N |- *.
+  assert (Le : leI (upd e0 x (imeet (e0 x) (imul (e0 y) (e0 z)))) e0) by apply leI_upd_meet.
+  assert (N0 := leI_nb _ _ Le N).
+  assert (Hzx : z <> x) by auto. assert (Hyx : y <> x) by auto. assert (Hzy : z <> y) by auto.
+  assert (Rd : forall (u w : X) D, u <> x -> u <> w -> x <> w ->
+            leI (prop_cdiv u x w (prop_fdiv u x w D)) D)
+    by (intros; eapply leI_trans; [apply cdiv_red|apply fdiv_red]; auto).
+  (* the structure of [e0] *)
+  assert (E1 : isbot (imeet (d x) (imul (d y) (d z))) = false).
+  { destruct (isbot (imeet (d x) (imul (d y) (d z)))) eqn:E1; auto.
+    unfold e0, prop_mul26f in N0. rewrite (rfd_bot d x _ _ E1) in N0. discriminate. }
+  set (d1 := upd d x (imeet (d x) (imul (d y) (d z)))) in *.
+  set (E2 := cond_step (fun d => notin 0 (d x) || notin 0 (d z))
+               (fun d => prop_cdiv y x z (prop_fdiv y x z d)) d1).
+  assert (Ee0 : e0 = cond_step (fun d => notin 0 (d x) || notin 0 (d y))
+                       (fun d => prop_cdiv z x y (prop_fdiv z x y d)) E2).
+  { unfold e0, prop_mul26f. rewrite rfd_nb_eq by exact E1. reflexivity. }
+  assert (L2 : leI E2 d1) by (apply cond_step_red; intros D; apply Rd; auto).
+  assert (L02 : leI e0 E2) by (rewrite Ee0; apply cond_step_red; intros D; apply Rd; auto).
+  assert (L1 : leI d1 d) by apply leI_upd_meet.
+  assert (N2 := leI_nb _ _ L02 N0).
+  assert (d1x : d1 x = imeet (d x) (imul (d y) (d z))) by apply upd_eq.
+  assert (d1y : d1 y = d y) by (apply upd_neq; auto).
+  assert (d1z : d1 z = d z) by (apply upd_neq; auto).
+  assert (Nd := leI_nb _ _ L1 (leI_nb _ _ L2 N2)).
+  assert (NY : isbot (d y) = false) by (rewrite isbotI_false in Nd; auto).
+  assert (NZ : isbot (d z) = false) by (rewrite isbotI_false in Nd; auto).
+  destruct (Z.eq_dec c 0) as [->|Hc0].
+  { destruct Hc as [HY|HZ].
+    - apply (zero_const z y d); auto. eapply leI_trans; [exact Le|]. eapply leI_trans; eauto.
+    - apply (zero_const y z d); auto. eapply leI_trans; [exact Le|]. eapply leI_trans; eauto. }
+  destruct Hc as [HY|HZ].
+  - (* [y] constant: [z] is refined exactly by the second step. *)
+    assert (Cz : notin 0 (E2 x) || notin 0 (E2 y) = true).
+    { apply orb_true_iff. right. apply notin_spec. intros H0.
+      apply Hc0. symmetry. apply HY. rewrite <- d1y. apply (leI_sub E2 d1); auto. }
+    assert (Ee0' : e0 = prop_cdiv z x y (prop_fdiv z x y E2)) by (rewrite Ee0; unfold cond_step; rewrite Cz; reflexivity).
+    apply (finish_const z y d e0 c); auto.
+    + eapply leI_trans; [exact L02|]. eapply leI_trans; eauto.
+    + intros v0 Hv0. rewrite Ee0' in Hv0, N0.
+      apply (two_step z y d E2 c v0); auto.
+      * intros a Ha. apply (leI_in_dom d1 d); auto. apply (leI_in_dom E2 d1); auto.
+      * intros t Ht. apply HY. rewrite <- d1y. apply (leI_sub E2 d1); auto.
+      * intros t Ht. assert (Ht1 : mem t (d1 x)) by (apply (leI_sub E2 d1); auto).
+        rewrite d1x in Ht1. apply mem_meet in Ht1. destruct Ht1 as [_ Ht1]. apply imul_mem in Ht1; auto.
+        destruct Ht1 as [[y1 [z1 [Hy1 [Hz1 Q1]]]] [y2 [z2 [Hy2 [Hz2 Q2]]]]].
+        apply HY in Hy1. apply HY in Hy2. subst y1 y2.
+        split; [exists z1|exists z2]; split; auto; nia.
+  - (* [z] constant: [y] is refined exactly by the first step. *)
+    assert (Cy : notin 0 (d1 x) || notin 0 (d1 z) = true).
+    { apply orb_true_iff. right. apply notin_spec. rewrite d1z. intros H0. apply Hc0. symmetry. auto. }
+    assert (EE2 : E2 = prop_cdiv y x z (prop_fdiv y x z d1)) by (unfold E2, cond_step; rewrite Cy; reflexivity).
+    apply (finish_const y z d e0 c); auto.
+    + eapply leI_trans; [exact L02|]. eapply leI_trans; eauto.
+    + intros v0 Hv0. assert (Hv2 : mem v0 (E2 y)) by (apply (leI_sub e0 E2); auto).
+      rewrite EE2 in Hv2, N2.
+      apply (two_step y z d d1 c v0); auto.
+      * intros a Ha. apply (leI_in_dom d1 d); auto.
+      * intros t Ht. rewrite d1z in Ht. auto.
+      * intros t Ht. rewrite d1x in Ht. apply mem_meet in Ht. destruct Ht as [_ Ht]. apply imul_mem in Ht; auto.
+        destruct Ht as [[y1 [z1 [Hy1 [Hz1 Q1]]]] [y2 [z2 [Hy2 [Hz2 Q2]]]]].
+        apply HZ in Hz1. apply HZ in Hz2. subst z1 z2.
+        split; [exists y1|exists y2]; split; auto; nia.
+Qed.
+
+End MulMore.
+
 End Domains.
 
 (** * Axiom audit: only [classic] and [constructive_indefinite_description]. *)
@@ -4916,3 +6244,9 @@ Print Assumptions claim_20_mul07.
 Print Assumptions claim_21_mul26_stronger.
 Print Assumptions claim_22_tdiv_fast_best.
 Print Assumptions mod_sound.
+Print Assumptions mul_bool_not_best.
+Print Assumptions mul_const_not_best.
+Print Assumptions mul_const_best.
+Print Assumptions mul26_orders_incomparable.
+Print Assumptions mul26f_bool_best.
+Print Assumptions mul26fp_const_best.
