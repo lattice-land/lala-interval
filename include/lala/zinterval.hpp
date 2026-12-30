@@ -1157,7 +1157,7 @@ template<class VT, class Arith>
 CUDA INLINE constexpr bool zcmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
-            ((z.is_singleton() && x.lb() == battery::fmod<VT>(y.lb(), Arith::neg(z.lb()))) || // cmod(y, z) = fmod(y, -z)
+            ((z.is_singleton() && x.lb() == battery::cmod<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
 }
 
@@ -1165,7 +1165,7 @@ template<class VT, class Arith>
 CUDA INLINE constexpr bool zemod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
-            ((z.is_singleton() && x.lb() == battery::fmod<VT>(y.lb(), (z.lb() > VT{0} ? VT{z.lb()} : Arith::neg(z.lb())))) || // emod(y, z) = fmod(y, |z|)
+            ((z.is_singleton() && x.lb() == battery::emod<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
 }
 
@@ -1173,9 +1173,7 @@ template<class VT, class Arith>
 CUDA INLINE constexpr bool ztmod(ZInterval<VT, Arith>& x, ZInterval<VT, Arith>& y, ZInterval<VT, Arith>& z) {
   return x.is_bot() || y.is_bot() || z.is_bot() ||
          (x.is_singleton() && y.is_singleton() && !z.contains(0) &&
-            ((z.is_singleton() && x.lb() == (y.lb() >= VT{0} // tmod(y, z) = fmod(|y|, |z|) * sign(y)
-                ? battery::fmod<VT>(y.lb(), (z.lb() > VT{0} ? VT{z.lb()} : Arith::neg(z.lb())))
-                : Arith::neg(battery::fmod<VT>(Arith::neg(y.lb()), (z.lb() > VT{0} ? VT{z.lb()} : Arith::neg(z.lb())))))) ||
+            ((z.is_singleton() && x.lb() == battery::tmod<VT>(y.lb(), z.lb())) ||
              (x.lb() ==  VT{0} && y.lb() ==  VT{0}))); // 0 = 0 mod z (for any z != 0).
 }
 
