@@ -3,6 +3,8 @@
 #ifndef LALA_INTERVAL_ZINTERVAL_HPP
 #define LALA_INTERVAL_ZINTERVAL_HPP
 
+#include <utility>
+#include <type_traits>
 #include "lala/lb.hpp"
 #include "lala/ub.hpp"
 #include "lala/zarith.hpp"
@@ -71,6 +73,31 @@ public:
    : l(other.l)
    , u(other.u)
   {}
+
+  /** Convert an interval over another integer type or another arithmetic.
+   * The empty interval is mapped to `bot()` and the infinite bounds are mapped to infinite bounds.
+   * If the arithmetic has infinities, a finite bound that is not representable is relaxed: the resulting interval contains `other`.
+   * \precondition If the arithmetic is bounded, the bounds of `other` must be finite and representable in `value_type`. */
+  template <class VT2, class Arith2, class Mem2>
+    requires (std::is_integral_v<VT> && std::is_integral_v<VT2> && !(std::is_same_v<VT, VT2> && std::is_same_v<Arith, Arith2>))
+  CUDA constexpr explicit ZInterval(const ZInterval<VT2, Arith2, Mem2>& other)
+   : l(lb_type::bot()), u(ub_type::bot())
+  {
+    if(other.is_bot()) { return; }
+    // The finite values are strictly between the two infinities.
+    constexpr VT max = battery::limits<VT>::inf() - VT{1};
+    constexpr VT min = battery::limits<VT>::neg_inf() + VT{1};
+    VT2 l2 = other.l.load();
+    VT2 u2 = other.u.load();
+    if constexpr(is_bounded) {
+      assert(!other.l.is_top() && !other.u.is_top());
+      assert(std::cmp_greater_equal(l2, min) && std::cmp_less_equal(u2, max));
+    }
+    l = (other.l.is_top() || std::cmp_less(l2, min)) ? battery::limits<VT>::neg_inf()
+      : (std::cmp_greater(l2, max) ? max : static_cast<VT>(l2));
+    u = (other.u.is_top() || std::cmp_greater(u2, max)) ? battery::limits<VT>::inf()
+      : (std::cmp_less(u2, min) ? min : static_cast<VT>(u2));
+  }
 
   constexpr this_type& operator=(const this_type&) = default;
   template <class Mem2>
@@ -198,7 +225,13 @@ public:
   CUDA INLINE UB<size_t> count() const {
     if(is_bot()) { return 0; }
     if(!is_bounded && (l.is_top() || u.is_top())) { return UB<size_t>::top(); }
-    return u - l + size_t{1};
+    if constexpr(std::is_integral_v<VT>) {
+      // The subtraction is modulo 2^64: it does not overflow, although `u - l` might not be representable in `VT`.
+      return static_cast<size_t>(u.load()) - static_cast<size_t>(l.load()) + size_t{1};
+    }
+    else {
+      return u - l + size_t{1};
+    }
   }
 
   CUDA INLINE constexpr bool contains(value_type v) {
