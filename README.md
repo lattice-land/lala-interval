@@ -134,6 +134,25 @@ x = \textnormal{ediv}(y,z) \Leftrightarrow
     \end{cases}
 ```
 
+#### Semantics of Modulus Operators
+
+Each modulus is the remainder of the division with the same name, and is defined for $z \neq 0$.
+Let $\textnormal{div}$ be one of $\textnormal{fdiv}$, $\textnormal{cdiv}$, $\textnormal{tdiv}$ or $\textnormal{ediv}$, and $\textnormal{mod}$ be respectively $\textnormal{fmod}$, $\textnormal{cmod}$, $\textnormal{tmod}$ or $\textnormal{emod}$:
+```math
+x = \textnormal{mod}(y,z) \Leftrightarrow x = y - z * \textnormal{div}(y,z)
+```
+
+The four moduli differ by the sign of the remainder:
+
+| Modulus | Sign of $x$ | Range of $x$ |
+| ------------- | ------------- | ------------- |
+| $\textnormal{fmod}(y,z)$ | sign of $z$ | $0 \leq x < z$ if $z > 0$, and $z < x \leq 0$ if $z < 0$ |
+| $\textnormal{cmod}(y,z)$ | opposite sign of $z$ | $-z < x \leq 0$ if $z > 0$, and $0 \leq x < -z$ if $z < 0$ |
+| $\textnormal{tmod}(y,z)$ | sign of $y$ (`%` in C++) | $0 \leq x < \lvert z \rvert$ if $y \geq 0$, and $-\lvert z \rvert < x \leq 0$ if $y < 0$ |
+| $\textnormal{emod}(y,z)$ | always nonnegative | $0 \leq x < \lvert z \rvert$ |
+
+There are no forward or backward operators for the moduli on `ZInterval`: they are available as propagators and entailment tests (see below).
+
 ### FInterval: Abstract Operations
 
 In the following, we let `x,y,z` be floating-point intervals of type `FInterval`.
@@ -172,10 +191,16 @@ Let `x,y,z` be integer intervals of type `ZInterval`.
 | $x = \textnormal{cdiv}(y, z)$ | `tell::zcdiv(x, y, z)` | Yes |
 | $x = \textnormal{tdiv}(y, z)$ | `tell::ztdiv(x, y, z)` | Yes |
 | $x = \textnormal{ediv}(y, z)$ | `tell::zediv(x, y, z)` | Yes |
+| $x = \textnormal{fmod}(y, z)$ | `tell::zfmod(x, y, z)` | No[^2] |
+| $x = \textnormal{cmod}(y, z)$ | `tell::zcmod(x, y, z)` | No[^2] |
+| $x = \textnormal{tmod}(y, z)$ | `tell::ztmod(x, y, z)` | No[^2] |
+| $x = \textnormal{emod}(y, z)$ | `tell::zemod(x, y, z)` | No[^2] |
 | $x = \textnormal{max}(y, z)$ | `tell::zmax(x, y, z)` | Yes |
 | $x = \textnormal{min}(y, z)$ | `tell::zmin(x, y, z)` | Yes |
 | $x = (y = z)$ | `tell::zreq(x, y, z)` | Yes |
 | $x = (y \leq z)$ | `tell::zrleq(x, y, z)` | Yes |
+
+[^2]: The modulus propagators run in constant time. They are the best propagators when $z$ is a singleton (constant modulus), or when the quotient $\textnormal{div}(y,z)$ takes a single value over the intervals (e.g. $0 \leq y < z$), in which case the constraint is linear. Otherwise, they are sound but not the best: computing the best bounds is as hard as finding a divisor of $y$ in $z$ (e.g. for $x = 0$). Their soundness is proved in Rocq (`mod_sound` in [rocq/current/current.v](rocq/current/current.v)).
 
 **Propagators enforcing Bound(R) consistency**: They are available under the namespace `boundr::tell` with the same names as above. They are less precise than the propagators above and are mainly available for research purposes and for testing propagators on `FInterval`.
 
@@ -192,6 +217,10 @@ Let `x,y,z` be integer intervals of type `ZInterval`.
 | $x = \textnormal{cdiv}(y, z)$ | `ask::zcdiv(x, y, z)` |
 | $x = \textnormal{tdiv}(y, z)$ | `ask::ztdiv(x, y, z)` |
 | $x = \textnormal{ediv}(y, z)$ | `ask::zediv(x, y, z)` |
+| $x = \textnormal{fmod}(y, z)$ | `ask::zfmod(x, y, z)` |
+| $x = \textnormal{cmod}(y, z)$ | `ask::zcmod(x, y, z)` |
+| $x = \textnormal{tmod}(y, z)$ | `ask::ztmod(x, y, z)` |
+| $x = \textnormal{emod}(y, z)$ | `ask::zemod(x, y, z)` |
 | $x = \textnormal{max}(y, z)$ | `ask::zmax(x, y, z)` |
 | $x = \textnormal{min}(y, z)$ | `ask::zmin(x, y, z)` |
 | $x = (y = z)$ | `ask::zreq(x, y, z)` |
