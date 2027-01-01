@@ -113,10 +113,10 @@ public:
 
   CUDA NI void print() const {
     if(is_bot()) {
-      printf("\u221E");
+      printf("inf");
     }
     else if(is_top()) {
-      printf("-\u221E");
+      printf("-inf");
     }
     else {
       ::battery::print(load());
@@ -151,10 +151,16 @@ CUDA constexpr bool operator!=(const LB<VT, Mem1>& a, const LB<VT, Mem2>& b)
 template <class VT, class Mem>
 std::ostream& operator<<(std::ostream &s, const LB<VT, Mem>& a) {
   if(a.is_bot()) {
-    s << "\u221E";
+    s << "inf";
   }
   else if(a.is_top()) {
-    s << "-\u221E";
+    s << "-inf";
+  }
+  else if constexpr(std::is_floating_point_v<VT>) {
+    // The exact value, otherwise the bound printed might be smaller or greater than the actual bound.
+    auto precision = s.precision(battery::exact_digits10<VT>);
+    s << a.load();
+    s.precision(precision);
   }
   else {
     s << a.load();

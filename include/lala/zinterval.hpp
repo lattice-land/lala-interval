@@ -203,11 +203,23 @@ public:
     return leq_nobot(other) && (l != other.l || u != other.u);
   }
 
+  /** Print the lower bound as an integer, whatever the type of the bounds (they represent integers even if `VT` is a floating-point type). */
+  CUDA NI void print_lb() const {
+    if(l.is_top() || l.is_bot()) { l.print(); }
+    else { ::battery::print(static_cast<long long int>(l.load())); }
+  }
+
+  /** Print the upper bound as an integer, see `print_lb`. */
+  CUDA NI void print_ub() const {
+    if(u.is_top() || u.is_bot()) { u.print(); }
+    else { ::battery::print(static_cast<long long int>(u.load())); }
+  }
+
   CUDA NI void print() const {
     printf("[");
-    lb().print();
+    print_lb();
     printf(",");
-    ub().print();
+    print_ub();
     printf("]");
   }
 
@@ -572,7 +584,13 @@ CUDA INLINE constexpr bool operator!=(const ZInterval<VT, Arith, Mem1>& a, const
 
 template<class VT, class Arith, class Mem>
 std::ostream& operator<<(std::ostream &s, const ZInterval<VT, Arith, Mem> &itv) {
-  return s << "[" << itv.lb() << "," << itv.ub() << "]";
+  // The bounds are integers, whatever their type, see `print_lb`.
+  auto print_bound = [&](const auto& b) -> std::ostream& {
+    return b.is_top() || b.is_bot() ? s << b : s << static_cast<long long int>(b.load());
+  };
+  s << "[";
+  print_bound(itv.lb()) << ",";
+  return print_bound(itv.ub()) << "]";
 }
 
 namespace tell {

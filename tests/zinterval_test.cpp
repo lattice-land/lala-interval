@@ -1,6 +1,8 @@
 // Copyright 2026 Pierre Talbot
 
 #include <climits>
+#include <sstream>
+#include <string>
 #include <gtest/gtest.h>
 #include "lala/zinterval.hpp"
 #include "generic_lattice_test.hpp"
@@ -160,4 +162,48 @@ TEST(ZITVTest, Modulus) {
   ztv x(0), y(91), z(2, 9);
   zfmod(x, y, z);
   EXPECT_TRUE(z.contains(7));
+}
+
+/** The text is the same with `print()` and `operator<<`. */
+template <class Itv>
+void print_test(const Itv& itv, const std::string& lb, const std::string& ub) {
+  ::testing::internal::CaptureStdout();
+  itv.print();
+  EXPECT_EQ(::testing::internal::GetCapturedStdout(), "[" + lb + "," + ub + "]");
+  ::testing::internal::CaptureStdout();
+  itv.print_lb();
+  EXPECT_EQ(::testing::internal::GetCapturedStdout(), lb);
+  ::testing::internal::CaptureStdout();
+  itv.print_ub();
+  EXPECT_EQ(::testing::internal::GetCapturedStdout(), ub);
+  std::ostringstream s;
+  s << itv;
+  EXPECT_EQ(s.str(), "[" + lb + "," + ub + "]");
+}
+
+/** The bounds are printed as integers, whatever the type used to represent them. */
+template <class VT>
+void print_integers_test() {
+  using Itv = lala::ZInterval<VT>;
+  using LB = typename Itv::lb_type;
+  using UB = typename Itv::ub_type;
+  const VT max = Itv::arithmetic_type::largest();
+  const std::string max_str = std::to_string(static_cast<long long>(max));
+  print_test(Itv(-2, 7), "-2", "7");
+  print_test(Itv(0, 0), "0", "0");
+  print_test(Itv(-max, max), "-" + max_str, max_str);
+  print_test(Itv::top(), "-inf", "inf");
+  print_test(Itv(LB(-5), UB::top()), "-5", "inf");
+  print_test(Itv(LB::top(), UB(5)), "-inf", "5");
+  print_test(Itv::bot(), "inf", "-inf");
+  print_test(lala::ZInterval<VT, lala::BoundedArithmetic<VT>>(-2, 7), "-2", "7");
+}
+
+TEST(ZITVTest, Print) {
+  print_integers_test<short>();
+  print_integers_test<int>();
+  print_integers_test<long long>();
+  print_integers_test<float>();
+  print_integers_test<double>();
+  print_test(zitv_f(-0.0f, 0.0f), "0", "0");
 }
