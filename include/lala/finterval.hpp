@@ -147,11 +147,14 @@ public:
     return leq_nobot(other) && (l != other.l || u != other.u);
   }
 
+  CUDA NI void print_lb() const { l.print(); }
+  CUDA NI void print_ub() const { u.print(); }
+
   CUDA NI void print() const {
     printf("[");
-    lb().print();
+    print_lb();
     printf(", ");
-    ub().print();
+    print_ub();
     printf("]\n");
   }
 

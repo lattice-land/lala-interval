@@ -2,6 +2,8 @@
 
 #include "../include/lala/finterval.hpp"
 
+#include <sstream>
+#include <string>
 #include <gtest/gtest.h>
 #include "generic_lattice_test.hpp"
 #include "lala/finterval.hpp"
@@ -39,3 +41,29 @@ TEST(FITVTest, LatticeOperation) {
 }
 
 
+
+template <class T>
+std::string printed(const T& x) {
+  ::testing::internal::CaptureStdout();
+  x.print();
+  return ::testing::internal::GetCapturedStdout();
+}
+
+template <class T>
+std::string streamed(const T& x) {
+  std::ostringstream s;
+  s << x << " " << 1.23456789;
+  return s.str();
+}
+
+/** The exact value of the bounds is printed, otherwise a solution might be outside of the interval printed. */
+TEST(FITVTest, Print) {
+  const std::string tenth = "0.1000000000000000055511151231257827021181583404541015625";
+  EXPECT_EQ(printed(fitv_d(-2.5, 0.1)), "[-2.5, " + tenth + "]\n");
+  EXPECT_EQ(printed(fitv_d::top()), "[-inf, inf]\n");
+  EXPECT_EQ(printed(fitv_f(0.1f, 1)), "[0.100000001490116119384765625, 1]\n");
+  // The precision of the stream is restored.
+  EXPECT_EQ(streamed(fitv_d(-2.5, 0.1)), "[-2.5," + tenth + "] 1.23457");
+  EXPECT_EQ(streamed(fitv_d::top()), "[-inf,inf] 1.23457");
+  EXPECT_EQ(std::stod(printed(fitv_d(1e-60, 1).lb())), 1e-60);
+}
